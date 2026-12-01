@@ -57,6 +57,30 @@
   },
   "redirects": [
     {
+      "source": "/api-keys",
+      "destination": "/api-key"
+    },
+    {
+      "source": "/integrations/omnara",
+      "destination": "/integrations/agent-platforms/omnara"
+    },
+    {
+      "source": "/sandbox/secrets",
+      "destination": "/secrets/overview"
+    },
+    {
+      "source": "/sandboxes/create",
+      "destination": "/sandbox/create"
+    },
+    {
+      "source": "/api-reference/sandboxes/create",
+      "destination": "/api-reference/sandboxes/create-a-new-sandbox"
+    },
+    {
+      "source": "/api-reference/sandbox/create",
+      "destination": "/api-reference/sandboxes/create-a-new-sandbox"
+    },
+    {
       "source": "/guides/migrate-from-blaxel",
       "destination": "/quickstart#where-to-go-next",
       "permanent": true
