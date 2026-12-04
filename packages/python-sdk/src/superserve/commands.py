@@ -96,7 +96,7 @@ class Commands:
         cwd: str | None = None,
         user: str | None = None,
         env: dict[str, str] | None = None,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         on_stdout: Callable[[str], None] | None = None,
         on_stderr: Callable[[str], None] | None = None,
     ) -> CommandResult:
@@ -273,7 +273,7 @@ class AsyncCommands:
         cwd: str | None = None,
         user: str | None = None,
         env: dict[str, str] | None = None,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         on_stdout: Callable[[str], None] | None = None,
         on_stderr: Callable[[str], None] | None = None,
     ) -> CommandResult:

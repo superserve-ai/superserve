@@ -435,7 +435,7 @@ class TestCommandsRunTimeout:
     def test_fractional_timeout_rounds_up_and_keeps_full_margin(self) -> None:
         with respx.mock() as router:
             route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
-            _make_commands().run("sleep 1", timeout_seconds=2.5)  # type: ignore[arg-type]
+            _make_commands().run("sleep 1", timeout_seconds=2.5)
         body, client_timeout = _sent(route)
         assert body["timeout_s"] == 3
         assert client_timeout == 8.0
@@ -490,7 +490,7 @@ class TestAsyncCommandsRunTimeout:
     async def test_fractional_timeout_rounds_up_and_keeps_full_margin(self) -> None:
         with respx.mock() as router:
             route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
-            await _make_async_commands().run("sleep 1", timeout_seconds=2.5)  # type: ignore[arg-type]
+            await _make_async_commands().run("sleep 1", timeout_seconds=2.5)
         body, client_timeout = _sent(route)
         assert body["timeout_s"] == 3
         assert client_timeout == 8.0
