@@ -7,8 +7,14 @@ import json
 import httpx
 import pytest
 import respx
-from superserve.commands import Commands, CommandsDeps
-from superserve.errors import AuthenticationError, SandboxError
+from superserve.commands import (
+    MAX_COMMAND_TIMEOUT_SECONDS,
+    AsyncCommands,
+    AsyncCommandsDeps,
+    Commands,
+    CommandsDeps,
+)
+from superserve.errors import AuthenticationError, SandboxError, ValidationError
 
 SANDBOX_HOST = "sandbox.example.com"
 SBX = "sbx-1"
@@ -360,3 +366,153 @@ class TestCommandsSharedHostRouting:
             second = route.calls[1].request
             assert second.headers.get("x-superserve-sandbox-id") == SBX
             assert second.headers.get("x-access-token") == "tok-refreshed"
+
+
+def _exec_ok() -> httpx.Response:
+    return httpx.Response(200, json={"stdout": "", "stderr": "", "exit_code": 0})
+
+
+def _stream_ok() -> httpx.Response:
+    return httpx.Response(
+        200,
+        content=b'data: {"finished": true, "exit_code": 0}\n\n',
+        headers={"Content-Type": "text/event-stream"},
+    )
+
+
+def _sent(route: respx.Route) -> tuple[dict, float]:
+    """The JSON body and the client read timeout of the last request."""
+    request = route.calls.last.request
+    return json.loads(request.content), request.extensions["timeout"]["read"]
+
+
+def _make_async_commands() -> AsyncCommands:
+    async def refresh() -> str:
+        return "tok-refreshed"
+
+    return AsyncCommands(
+        AsyncCommandsDeps(
+            sandbox_id=SBX,
+            sandbox_host=SANDBOX_HOST,
+            get_access_token=lambda: "tok-initial",
+            refresh_activate=refresh,
+        )
+    )
+
+
+INVALID_TIMEOUTS = [
+    -1,
+    -0.5,
+    float("nan"),
+    float("inf"),
+    MAX_COMMAND_TIMEOUT_SECONDS + 0.5,
+    10**400,
+    True,
+    "10",
+]
+
+
+class TestCommandsRunTimeout:
+    def test_positive_timeout_is_sent_with_a_5s_client_margin(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            _make_commands().run("sleep 1", timeout_seconds=10)
+        body, client_timeout = _sent(route)
+        assert body["timeout_s"] == 10
+        assert client_timeout == 15.0
+
+    def test_zero_timeout_behaves_like_omitted(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            _make_commands().run("sleep 1", timeout_seconds=0)
+            zero_body, zero_timeout = _sent(route)
+            _make_commands().run("sleep 1")
+            omitted_body, omitted_timeout = _sent(route)
+        assert "timeout_s" not in zero_body
+        assert zero_body == omitted_body
+        assert zero_timeout == omitted_timeout == 30.0
+
+    def test_fractional_timeout_rounds_up_and_keeps_full_margin(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            _make_commands().run("sleep 1", timeout_seconds=2.5)  # type: ignore[arg-type]
+        body, client_timeout = _sent(route)
+        assert body["timeout_s"] == 3
+        assert client_timeout == 8.0
+
+    def test_largest_timeout_is_accepted(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            _make_commands().run("ls", timeout_seconds=MAX_COMMAND_TIMEOUT_SECONDS)
+        body, client_timeout = _sent(route)
+        assert body["timeout_s"] == MAX_COMMAND_TIMEOUT_SECONDS
+        assert client_timeout == MAX_COMMAND_TIMEOUT_SECONDS + 5.0
+
+    @pytest.mark.parametrize("bad", INVALID_TIMEOUTS)
+    def test_invalid_timeout_raises_before_any_request(self, bad: object) -> None:
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            with pytest.raises(ValidationError, match="timeout_seconds"):
+                _make_commands().run("ls", timeout_seconds=bad)  # type: ignore[arg-type]
+        assert not route.called
+
+    def test_streaming_zero_timeout_behaves_like_omitted(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec/stream").mock(
+                return_value=_stream_ok()
+            )
+            _make_commands().run("ls", timeout_seconds=0, on_stdout=lambda _: None)
+        body, client_timeout = _sent(route)
+        assert "timeout_s" not in body
+        assert client_timeout == 300.0
+
+    def test_streaming_invalid_timeout_raises_before_any_request(self) -> None:
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(f"{DATA_PLANE}/exec/stream").mock(
+                return_value=_stream_ok()
+            )
+            with pytest.raises(ValidationError, match="timeout_seconds"):
+                _make_commands().run("ls", timeout_seconds=-5, on_stdout=print)
+        assert not route.called
+
+
+class TestAsyncCommandsRunTimeout:
+    @pytest.mark.asyncio
+    async def test_zero_timeout_behaves_like_omitted(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            await _make_async_commands().run("sleep 1", timeout_seconds=0)
+        body, client_timeout = _sent(route)
+        assert "timeout_s" not in body
+        assert client_timeout == 30.0
+
+    @pytest.mark.asyncio
+    async def test_fractional_timeout_rounds_up_and_keeps_full_margin(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            await _make_async_commands().run("sleep 1", timeout_seconds=2.5)  # type: ignore[arg-type]
+        body, client_timeout = _sent(route)
+        assert body["timeout_s"] == 3
+        assert client_timeout == 8.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", INVALID_TIMEOUTS)
+    async def test_invalid_timeout_raises_before_any_request(self, bad: object) -> None:
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(f"{DATA_PLANE}/exec").mock(return_value=_exec_ok())
+            with pytest.raises(ValidationError, match="timeout_seconds"):
+                await _make_async_commands().run("ls", timeout_seconds=bad)  # type: ignore[arg-type]
+        assert not route.called
+
+    @pytest.mark.asyncio
+    async def test_streaming_zero_timeout_behaves_like_omitted(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{DATA_PLANE}/exec/stream").mock(
+                return_value=_stream_ok()
+            )
+            await _make_async_commands().run(
+                "ls", timeout_seconds=0, on_stdout=lambda _: None
+            )
+        body, client_timeout = _sent(route)
+        assert "timeout_s" not in body
+        assert client_timeout == 300.0
