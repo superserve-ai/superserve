@@ -441,6 +441,11 @@ class AsyncSandbox:
         or a nonempty list matching any selected status), and
         ``limit``/``offset`` paging. Without ``limit`` the full list is
         returned.
+
+        ``deleted`` is not a listable status: a listing only covers the
+        sandboxes the team still has, so asking for it is refused rather than
+        answered with an empty page. To learn which of a set of ids are gone,
+        post them to ``/sandboxes/lookup``.
         """
         config = resolve_config(api_key=api_key, base_url=base_url)
         url = f"{config.base_url}/sandboxes"

@@ -89,6 +89,7 @@ export type {
   SandboxDiskMetrics,
   SandboxDiskUsage,
   SandboxListOptions,
+  SandboxListStatus,
   SandboxSecretBinding,
   SandboxStatus,
   SandboxUpdateOptions,
