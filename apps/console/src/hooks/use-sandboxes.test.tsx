@@ -311,6 +311,69 @@ describe("sandbox lifecycle refresh", () => {
   beforeEach(() => mockGet.mockReset())
   afterEach(() => vi.useRealTimers())
 
+  it("stops polling after a deleted response despite cached transitional data", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockGet.mockResolvedValue(sandbox({ status: "pausing" }))
+    const notFound = new ApiError(404, "not_found", "Not found")
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(
+      () => {
+        const query = useSandbox("sbx-1")
+        return { data: query.data, error: query.error }
+      },
+      { wrapper },
+    )
+
+    await waitFor(() => expect(result.current.data?.status).toBe("pausing"))
+    mockGet.mockRejectedValueOnce(notFound)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    await waitFor(() => expect(result.current.error).toBe(notFound))
+    expect(result.current.data?.status).toBe("pausing")
+    expect(mockGet).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(mockGet).toHaveBeenCalledTimes(2)
+  })
+
+  it("recovers from a transient error while polling a transition", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockGet
+      .mockResolvedValueOnce(sandbox({ status: "pausing" }))
+      .mockRejectedValueOnce(new ApiError(503, "unavailable", "Unavailable"))
+      .mockResolvedValue(sandbox({ status: "paused" }))
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(
+      () => {
+        const query = useSandbox("sbx-1")
+        return { data: query.data, error: query.error }
+      },
+      { wrapper },
+    )
+
+    await waitFor(() => expect(result.current.data?.status).toBe("pausing"))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    await waitFor(() => expect(result.current.error).toBeInstanceOf(ApiError))
+    expect(mockGet).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    await waitFor(() => expect(result.current.data?.status).toBe("paused"))
+    expect(result.current.error).toBeNull()
+    expect(mockGet).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(mockGet).toHaveBeenCalledTimes(3)
+  })
+
   it.each([
     ["starting", "active"],
     ["pausing", "paused"],

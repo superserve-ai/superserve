@@ -83,6 +83,8 @@ export function useSandbox(id: string | null) {
     queryFn: () => getSandbox(id as string),
     enabled: !!id,
     refetchInterval: (query) => {
+      const err = query.state.error
+      if (err instanceof ApiError && err.status === 404) return false
       const status = query.state.data?.status
       return status && isSandboxTransitioning(status) ? 2000 : false
     },
