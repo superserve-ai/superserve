@@ -31,6 +31,7 @@ import type {
   SandboxPatch,
   SandboxResponse,
 } from "@/lib/api/types"
+import { isSandboxTransitioning } from "@/lib/sandbox-utils"
 
 type SandboxPage = PagedResult<SandboxListItem>
 type SandboxListSnapshots = [QueryKey, SandboxPage | undefined][]
@@ -83,7 +84,7 @@ export function useSandbox(id: string | null) {
     enabled: !!id,
     refetchInterval: (query) => {
       const status = query.state.data?.status
-      return status === "resuming" ? 2000 : false
+      return status && isSandboxTransitioning(status) ? 2000 : false
     },
     refetchOnWindowFocus: true,
   })

@@ -307,6 +307,39 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+describe("sandbox lifecycle refresh", () => {
+  beforeEach(() => mockGet.mockReset())
+  afterEach(() => vi.useRealTimers())
+
+  it.each([
+    ["starting", "active"],
+    ["pausing", "paused"],
+    ["resuming", "active"],
+    ["migrating", "active"],
+  ] as [SandboxResponse["status"], SandboxResponse["status"]][])(
+    "refreshes %s until it settles at %s without a focus event",
+    async (transition, settled) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      mockGet.mockResolvedValueOnce(sandbox({ status: transition }))
+      mockGet.mockResolvedValue(sandbox({ status: settled }))
+      const { wrapper } = createQueryWrapper()
+      const { result } = renderHook(() => useSandbox("sbx-1"), { wrapper })
+
+      await waitFor(() => expect(result.current.data?.status).toBe(transition))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100)
+      })
+      await waitFor(() => expect(result.current.data?.status).toBe(settled))
+      expect(mockGet).toHaveBeenCalledTimes(2)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(mockGet).toHaveBeenCalledTimes(2)
+    },
+  )
+})
+
 describe("growable sandbox memory refresh", () => {
   afterEach(() => vi.useRealTimers())
 

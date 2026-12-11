@@ -27,7 +27,11 @@ import { useRouter } from "next/navigation"
 
 import { AnimatedTableRow } from "@/components/animated-table-row"
 import type { SandboxListItem } from "@/lib/api/types"
-import { STATUS_BADGE_VARIANT, STATUS_LABEL } from "@/lib/sandbox-utils"
+import {
+  isSandboxTransitioning,
+  STATUS_BADGE_VARIANT,
+  STATUS_LABEL,
+} from "@/lib/sandbox-utils"
 
 interface SandboxTableRowProps extends HTMLMotionProps<"tr"> {
   sandbox: SandboxListItem
@@ -55,7 +59,7 @@ export function SandboxTableRow({
   ...rest
 }: SandboxTableRowProps) {
   const router = useRouter()
-  const isTransitioning = sandbox.status === "resuming"
+  const isTransitioning = isSandboxTransitioning(sandbox.status)
 
   return (
     <AnimatedTableRow
@@ -112,7 +116,9 @@ export function SandboxTableRow({
             variant="outline"
             size="sm"
             className="w-20 text-xs"
-            disabled={isTransitioning}
+            disabled={
+              sandbox.status !== "active" && sandbox.status !== "paused"
+            }
             onClick={() => {
               if (sandbox.status === "active") {
                 onPause()
@@ -126,11 +132,16 @@ export function SandboxTableRow({
                 <StopIcon className="size-3" weight="light" />
                 Stop
               </>
-            ) : (
+            ) : sandbox.status === "paused" ? (
               <>
                 <PlayIcon className="size-3" weight="light" />
                 Start
               </>
+            ) : (
+              <span>
+                {STATUS_LABEL[sandbox.status]}
+                {isTransitioning ? "…" : ""}
+              </span>
             )}
           </Button>
           <Menu>
