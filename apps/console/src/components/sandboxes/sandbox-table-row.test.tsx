@@ -206,3 +206,26 @@ describe("SandboxTableRow memory", () => {
     ).toBeInTheDocument()
   })
 })
+
+describe("SandboxTableRow lifecycle actions", () => {
+  it.each([
+    ["starting", "Starting…"],
+    ["pausing", "Pausing…"],
+    ["resuming", "Resuming…"],
+    ["migrating", "Migrating…"],
+    ["failed", "Failed"],
+  ] as [SandboxListItem["status"], string][])(
+    "does not offer Start or Stop while %s",
+    (status, label) => {
+      mount({ ...sandbox, status })
+      expect(screen.getByRole("button", { name: label })).toBeDisabled()
+      expect(screen.queryByRole("button", { name: "Start" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
+    },
+  )
+
+  it("allows Start after the sandbox is paused", () => {
+    mount({ ...sandbox, status: "paused" })
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled()
+  })
+})
