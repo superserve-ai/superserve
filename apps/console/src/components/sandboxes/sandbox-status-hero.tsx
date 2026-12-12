@@ -21,6 +21,7 @@ import { useState } from "react"
 
 import type { SandboxResponse } from "@/lib/api/types"
 import { formatTime } from "@/lib/format"
+import { isSandboxTransitioning, STATUS_LABEL } from "@/lib/sandbox-utils"
 
 interface SandboxStatusHeroProps {
   sandbox: SandboxResponse
@@ -39,10 +40,22 @@ const STATUS_CONFIG: Record<
     pulse: boolean
   }
 > = {
+  starting: {
+    label: "Starting",
+    bg: "bg-warning/[0.04]",
+    dot: "bg-warning",
+    pulse: true,
+  },
   active: {
     label: "Active",
     bg: "bg-brand/[0.05]",
     dot: "bg-brand",
+    pulse: true,
+  },
+  pausing: {
+    label: "Pausing",
+    bg: "bg-warning/[0.04]",
+    dot: "bg-warning",
     pulse: true,
   },
   paused: {
@@ -53,6 +66,12 @@ const STATUS_CONFIG: Record<
   },
   resuming: {
     label: "Resuming",
+    bg: "bg-warning/[0.04]",
+    dot: "bg-warning",
+    pulse: true,
+  },
+  migrating: {
+    label: "Migrating",
     bg: "bg-warning/[0.04]",
     dot: "bg-warning",
     pulse: true,
@@ -190,11 +209,11 @@ function SandboxActions({
     )
   }
 
-  if (status === "resuming") {
+  if (isSandboxTransitioning(status)) {
     return (
       <div className="flex items-center gap-2">
         <span className="font-mono text-xs text-muted uppercase">
-          Resuming…
+          {STATUS_LABEL[status]}…
         </span>
         <ActionsMenu onDelete={onDelete} />
       </div>

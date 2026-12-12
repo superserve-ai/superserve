@@ -1,4 +1,11 @@
-export type SandboxStatus = "active" | "paused" | "resuming" | "failed"
+export type SandboxStatus =
+  | "starting"
+  | "active"
+  | "pausing"
+  | "paused"
+  | "resuming"
+  | "migrating"
+  | "failed"
 export type PreviewAccess = "legacy_public" | "public" | "private"
 export type PreviewAccessPolicy = Exclude<PreviewAccess, "legacy_public">
 
@@ -489,7 +496,7 @@ export interface SecretSandboxBinding {
   sandbox_id: string
   sandbox_name: string
   env_key: string
-  status: "active" | "paused" | "resuming" | "failed"
+  status: SandboxStatus
 }
 
 export interface ProviderShortcut {
