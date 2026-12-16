@@ -108,6 +108,61 @@ describe("Sandbox statics", () => {
     expect(body).toEqual({ name: "my-sandbox", metadata: { env: "test" } })
   })
 
+  it("Sandbox.create sends a random Idempotency-Key by default", async () => {
+    const mock = vi.fn(async () => jsonResponse(baseSandbox, 201))
+    vi.stubGlobal("fetch", mock)
+
+    await Sandbox.create({ ...commonOpts, name: "a" })
+    await Sandbox.create({ ...commonOpts, name: "a" })
+
+    const keys = mock.mock.calls
+      .map(
+        (c) =>
+          ((c as unknown[])[1] as RequestInit).headers as Record<
+            string,
+            string
+          >,
+      )
+      .map((h) => h["Idempotency-Key"])
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBeTruthy()
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it("Sandbox.create retries a 503 with the same Idempotency-Key", async () => {
+    let call = 0
+    const mock = vi.fn(async () => {
+      call++
+      if (call === 1) return errorResponse(503, "unavailable")
+      return jsonResponse(baseSandbox, 201)
+    })
+    vi.stubGlobal("fetch", mock)
+
+    const sandbox = await Sandbox.create({
+      ...commonOpts,
+      name: "my-sandbox",
+      idempotencyKey: "create-1",
+    })
+    expect(sandbox.id).toBe("sbx-1")
+    expect(mock).toHaveBeenCalledTimes(2)
+    for (const c of mock.mock.calls) {
+      const headers = ((c as unknown[])[1] as RequestInit).headers as Record<
+        string,
+        string
+      >
+      expect(headers["Idempotency-Key"]).toBe("create-1")
+    }
+  })
+
+  it("Sandbox.create surfaces a reused key as an API error", async () => {
+    const mock = vi.fn(async () => errorResponse(422, "idempotency_key_reused"))
+    vi.stubGlobal("fetch", mock)
+    await expect(
+      Sandbox.create({ ...commonOpts, name: "a", idempotencyKey: "k" }),
+    ).rejects.toMatchObject({ statusCode: 422, code: "idempotency_key_reused" })
+    expect(mock).toHaveBeenCalledTimes(1)
+  })
+
   it("Sandbox.create sends auto_delete_seconds when set", async () => {
     const mock = vi.fn(async () => jsonResponse(baseSandbox))
     vi.stubGlobal("fetch", mock)

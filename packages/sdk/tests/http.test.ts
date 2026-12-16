@@ -187,6 +187,42 @@ describe("http.request", () => {
     expect(mock).toHaveBeenCalledTimes(1)
   })
 
+  it("retries a POST carrying an Idempotency-Key on 503", async () => {
+    let call = 0
+    const mock = installFetch(async () => {
+      call++
+      if (call === 1) return emptyResponse(503)
+      return jsonResponse({ ok: true }, { status: 201 })
+    })
+    const out = await request<{ ok: boolean }>({
+      method: "POST",
+      url: "https://example.com/x",
+      headers: { "Idempotency-Key": "k-1" },
+      body: { a: 1 },
+    })
+    expect(out.ok).toBe(true)
+    expect(mock).toHaveBeenCalledTimes(2)
+  })
+
+  it("does NOT retry a keyed POST on 409, even with retryConflict", async () => {
+    const mock = installFetch(async () =>
+      jsonResponse(
+        { error: { code: "create_in_progress", message: "busy" } },
+        { status: 409 },
+      ),
+    )
+    await expect(
+      request({
+        method: "POST",
+        url: "https://example.com/x",
+        headers: { "Idempotency-Key": "k-1" },
+        body: { a: 1 },
+        retryConflict: true,
+      }),
+    ).rejects.toBeInstanceOf(ConflictError)
+    expect(mock).toHaveBeenCalledTimes(1)
+  })
+
   it("retries DELETE on 409 with retryConflict, then succeeds", async () => {
     let call = 0
     const mock = installFetch(async () => {

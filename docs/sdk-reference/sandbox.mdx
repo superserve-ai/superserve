@@ -100,6 +100,7 @@ sandbox = Sandbox.create(
 | `secrets`                                   | `Record<string, string>` | Bind secrets to env vars (`ENV_VAR → secret name`). The agent sees a stand-in token; the real credential is attached to outbound requests. See [Secrets](/secrets/overview).                                                                       |
 | `network`                                   | `NetworkConfig`          | Egress allow/deny rules.                                                                                                                                                                                                                           |
 | `previewAccess` / `preview_access`          | `"public" \| "private"`  | Enable explicit publication and set the default access for newly published ports. Each port can override it. Omit to use strict `public`; `legacy_public` is only returned for pre-migration sandboxes. See [Preview URLs](/sandbox/preview-urls). |
+| `idempotencyKey` / `idempotency_key`        | `string`                 | Makes the create safe to retry: a repeat with the same key and options returns the sandbox the first call created, and the same key with different options fails with `422`. Keys last 24 hours. A random key is sent when omitted. |
 | `apiKey` / `api_key`                        | `string`                 | Overrides `SUPERSERVE_API_KEY`.                                                                                                                                                                                                                    |
 | `baseUrl` / `base_url`                      | `string`                 | Overrides `SUPERSERVE_BASE_URL`.                                                                                                                                                                                                                   |
 | `signal`                                    | `AbortSignal`            | TypeScript only - abort the creation request.                                                                                                                                                                                                      |
@@ -690,7 +691,7 @@ See [Two kinds of rows](/sandbox/network-log#two-kinds-of-rows) for what each fi
 
 ## Retries
 
-GET and DELETE requests auto-retry on `429`, `502`, `503`, `504`, and network errors with exponential backoff + jitter (3 attempts max). POST and PATCH are not retried - the SDK surfaces the error so you can decide.
+GET and DELETE requests, and `Sandbox.create`, auto-retry on `429`, `502`, `503`, `504`, and network errors with exponential backoff + jitter (3 attempts max). `create` sends an `Idempotency-Key`, so a retry returns the sandbox the first attempt created instead of making a second one. Other POST and PATCH requests are not retried - the SDK surfaces the error so you can decide.
 
 See [Errors](/errors).
 

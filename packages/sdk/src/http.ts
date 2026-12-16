@@ -7,7 +7,8 @@
  * - Error mapping to typed SDK errors
  * - Request timeout via AbortController
  * - SSE stream parsing for exec/stream endpoint
- * - Exponential-backoff retry on idempotent operations (GET/DELETE)
+ * - Exponential-backoff retry on idempotent operations (GET/DELETE, and POST
+ *   with an `Idempotency-Key` header)
  */
 
 import {
@@ -342,9 +343,10 @@ async function readErrorBody(res: Response): Promise<{
  *
  * Throws typed SandboxError subclasses on non-2xx responses.
  *
- * Retries GET/DELETE on transient failures (429, 502/503/504, network errors),
- * and — when `retryConflict` is set — a self-clearing 409. POST/PATCH are never
- * retried (not idempotent).
+ * Retries GET/DELETE, and a POST carrying an `Idempotency-Key` header, on
+ * transient failures (429, 502/503/504, network errors). GET/DELETE also retry
+ * a self-clearing 409 when `retryConflict` is set. Other POSTs and PATCH are
+ * never retried (not idempotent).
  */
 export async function request<T>(opts: RequestOptions): Promise<T> {
   const {
@@ -358,7 +360,10 @@ export async function request<T>(opts: RequestOptions): Promise<T> {
     retryConflict,
   } = opts
 
-  const retryable = method === "GET" || method === "DELETE"
+  const idempotentMethod = method === "GET" || method === "DELETE"
+  // The server replays a keyed POST instead of repeating it.
+  const retryable =
+    idempotentMethod || (method === "POST" && "Idempotency-Key" in headers)
   const mergedHeaders: Record<string, string> = {
     "User-Agent": USER_AGENT,
     "Content-Type": "application/json",
@@ -376,7 +381,7 @@ export async function request<T>(opts: RequestOptions): Promise<T> {
       {
         timeoutMs,
         retryable,
-        retryConflict,
+        retryConflict: retryConflict && idempotentMethod,
         userSignal,
         timeoutCoversBody: true,
       },

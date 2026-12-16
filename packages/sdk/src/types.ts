@@ -283,6 +283,12 @@ export interface SandboxCreateOptions extends ConnectionOptions {
    * use the backend's strict `public` default.
    */
   previewAccess?: PreviewAccessPolicy
+  /**
+   * Makes the create safe to retry: a repeat with the same key and options
+   * returns the sandbox the first call created. A random key is used when
+   * omitted, so the SDK's own retries never duplicate a sandbox.
+   */
+  idempotencyKey?: string
 }
 
 /**

@@ -191,6 +191,47 @@ class TestRetriesSync:
                 )
             assert route.call_count == 1
 
+    def test_keyed_post_retries_on_503_and_connect_error(
+        self, zero_sleep: None
+    ) -> None:
+        with respx.mock() as router:
+            route = router.post("https://api.example.com/foo").mock(
+                side_effect=[
+                    httpx.Response(503, json={"error": {"message": "no"}}),
+                    httpx.ConnectError("reset"),
+                    httpx.Response(201, json={"ok": True}),
+                ]
+            )
+            result = api_request(
+                "POST",
+                "https://api.example.com/foo",
+                headers={"X-API-Key": "k", "Idempotency-Key": "key-1"},
+                json_body={},
+            )
+            assert result == {"ok": True}
+            assert route.call_count == 3
+            assert all(
+                c.request.headers["Idempotency-Key"] == "key-1" for c in route.calls
+            )
+
+    def test_keyed_post_409_is_not_retried(self, zero_sleep: None) -> None:
+        from superserve.errors import ConflictError
+
+        with respx.mock() as router:
+            route = router.post("https://api.example.com/foo").mock(
+                return_value=httpx.Response(
+                    409, json={"error": {"code": "create_in_progress"}}
+                )
+            )
+            with pytest.raises(ConflictError):
+                api_request(
+                    "POST",
+                    "https://api.example.com/foo",
+                    headers={"X-API-Key": "k", "Idempotency-Key": "key-1"},
+                    retry_conflict=True,
+                )
+            assert route.call_count == 1
+
     def test_get_on_402_does_not_retry(self, zero_sleep: None) -> None:
         with respx.mock() as router:
             route = router.get("https://api.example.com/foo").mock(
@@ -440,6 +481,37 @@ class TestAsyncApiRequest:
             )
             assert result == {"ok": True}
             assert route.call_count == 2
+
+    async def test_keyed_post_retries_on_503(self, zero_sleep: None) -> None:
+        with respx.mock() as router:
+            route = router.post("https://api.example.com/foo").mock(
+                side_effect=[
+                    httpx.Response(503, json={"error": {"message": "no"}}),
+                    httpx.Response(201, json={"ok": True}),
+                ]
+            )
+            result = await async_api_request(
+                "POST",
+                "https://api.example.com/foo",
+                headers={"X-API-Key": "k", "Idempotency-Key": "key-1"},
+                json_body={},
+            )
+            assert result == {"ok": True}
+            assert route.call_count == 2
+
+    async def test_unkeyed_post_on_503_does_not_retry(self, zero_sleep: None) -> None:
+        with respx.mock() as router:
+            route = router.post("https://api.example.com/foo").mock(
+                return_value=httpx.Response(503, json={"error": {"message": "no"}})
+            )
+            with pytest.raises(ServerError):
+                await async_api_request(
+                    "POST",
+                    "https://api.example.com/foo",
+                    headers={"X-API-Key": "k"},
+                    json_body={},
+                )
+            assert route.call_count == 1
 
     async def test_delete_retries_on_409_with_retry_conflict(
         self, zero_sleep: None
