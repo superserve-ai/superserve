@@ -49,7 +49,8 @@ export function parseInteger(
   flag: string,
   { min, max }: { min?: number; max?: number } = {},
 ): number {
-  const n = Number(input)
+  const text = input.trim()
+  const n = /^[+-]?\d+$/.test(text) ? Number(text) : Number.NaN
   if (!Number.isInteger(n)) throw usageError(`${flag} must be an integer.`)
   if (min !== undefined && n < min)
     throw usageError(`${flag} must be ≥ ${min}.`)
