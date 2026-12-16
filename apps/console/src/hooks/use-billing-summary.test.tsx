@@ -200,7 +200,11 @@ describe("useBillingSummary", () => {
         </QueryClientProvider>
       )
       const { rerender } = render(view())
-      expect(await screen.findByText("$3.25 remaining")).toBeInTheDocument()
+      expect(
+        await screen.findByText(
+          "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
+        ),
+      ).toBeInTheDocument()
       expect(screen.getByRole("button", { name: "Add Payment" })).toBeEnabled()
 
       // Leave a refresh in flight after Team A has already displayed its banner.
@@ -220,7 +224,9 @@ describe("useBillingSummary", () => {
       // Assert synchronously: waiting for disappearance could miss a stale flash.
       expect(screen.queryByRole("status")).not.toBeInTheDocument()
       expect(screen.queryByRole("button")).not.toBeInTheDocument()
-      expect(screen.queryByText("$3.25 remaining")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(/You're on a trial plan/),
+      ).not.toBeInTheDocument()
       await waitFor(() => expect(getBillingSummary).toHaveBeenCalledTimes(3))
 
       await act(async () => pendingTeamB.resolve(teamB))
@@ -237,7 +243,9 @@ describe("useBillingSummary", () => {
           expect(screen.queryByRole("status")).not.toBeInTheDocument()
         }
         expect(screen.queryByRole("button")).not.toBeInTheDocument()
-        expect(screen.queryByText("$3.25 remaining")).not.toBeInTheDocument()
+        expect(
+          screen.queryByText(/You're on a trial plan/),
+        ).not.toBeInTheDocument()
       }
       await waitFor(() => {
         expect(
@@ -271,7 +279,6 @@ describe("useBillingSummary", () => {
         ).toEqual(lateSummary),
       )
       expectTeamB()
-      expect(screen.queryByText("$1.75 remaining")).not.toBeInTheDocument()
     },
   )
 

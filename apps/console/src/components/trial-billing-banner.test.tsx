@@ -101,13 +101,21 @@ afterEach(() => {
 })
 
 describe("TrialBillingBanner", () => {
-  it("shows full trial balance and incentive without a dismiss action", () => {
-    mount()
-    expect(screen.getByRole("status")).toHaveClass("bg-yellow-100")
-    expect(screen.getByText("$3.25 remaining")).toBeInTheDocument()
-    expect(screen.getByRole("status")).not.toHaveTextContent("$95")
-    expect(screen.getAllByRole("button")).toHaveLength(1)
-  })
+  it.each([0.05, 3.25])(
+    "shows the trial plan without its %s balance or a dismiss action",
+    (remaining_usd) => {
+      mocks.summary.mockReturnValue({
+        data: summary({ trial: { state: "active", remaining_usd } }),
+      })
+      mount()
+      expect(screen.getByRole("status")).toHaveClass("bg-yellow-100")
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
+      )
+      expect(screen.getByRole("status")).not.toHaveTextContent("$")
+      expect(screen.getAllByRole("button")).toHaveLength(1)
+    },
+  )
 
   it.each([null, undefined, Number.NaN])(
     "omits unavailable balance %s",
@@ -117,7 +125,10 @@ describe("TrialBillingBanner", () => {
       })
       mount()
       expect(screen.getByRole("status")).toHaveClass("bg-yellow-100")
-      expect(screen.getByRole("status")).not.toHaveTextContent("$0.00")
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
+      )
+      expect(screen.getByRole("status")).not.toHaveTextContent("$")
     },
   )
 
@@ -271,7 +282,7 @@ describe("TrialBillingBanner", () => {
     expect(screen.getByRole("status")).toHaveClass("bg-yellow-100")
     expect(screen.getByRole("status")).not.toHaveClass("bg-red-100")
     expect(screen.getByRole("status")).toHaveTextContent(
-      "You're on a free trial with $3.25 remaining. Add a payment method to keep running sandboxes once it's used up.",
+      "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
     )
     expect(screen.getByRole("status")).not.toHaveTextContent("recent usage")
   })
@@ -427,9 +438,12 @@ describe("TrialBillingBanner for a new team's trial", () => {
   it("shows the trial with an Upgrade to the selected plan's checkout", () => {
     entry("trial")
     mocks.offers = [{ offer_key: "developer_monthly", display_name: "Builder" }]
-    mocks.summary.mockReturnValue({ data: trial(0.37) })
+    mocks.summary.mockReturnValue({ data: trial(0.05) })
     const { container } = mount("developer")
-    expect(banner()).toHaveTextContent("You're on a free trial with $0.37 left")
+    expect(banner()).toHaveTextContent(
+      "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
+    )
+    expect(banner()).not.toHaveTextContent("$")
     const upgrade = screen.getByRole("button", { name: "Upgrade to Builder" })
     const form = upgrade.closest("form")!
     expect(form.getAttribute("method")).toBe("post")
@@ -479,7 +493,10 @@ describe("TrialBillingBanner for a new team's trial", () => {
     entry("trial")
     mocks.summary.mockReturnValue({ data: trial(0.01) })
     mount("pro_monthly")
-    expect(banner()).toHaveTextContent("You're on a free trial with $0.01 left")
+    expect(banner()).toHaveTextContent(
+      "You're on a trial plan. Choose a permanent plan to keep your sandboxes running.",
+    )
+    expect(banner()).not.toHaveTextContent("$")
     expect(banner()).not.toHaveTextContent(/almost used up/)
     expect(screen.getByRole("button", { name: /Upgrade/ })).toBeTruthy()
   })
