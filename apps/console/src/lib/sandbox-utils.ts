@@ -3,17 +3,32 @@ import type { BadgeVariant } from "@superserve/ui"
 import type { SandboxStatus } from "@/lib/api/types"
 
 export const STATUS_BADGE_VARIANT: Record<SandboxStatus, BadgeVariant> = {
+  starting: "warning",
   active: "active",
+  pausing: "warning",
   paused: "muted",
   resuming: "warning",
+  migrating: "warning",
   failed: "destructive",
 }
 
 export const STATUS_LABEL: Record<SandboxStatus, string> = {
+  starting: "Starting",
   active: "Active",
+  pausing: "Pausing",
   paused: "Paused",
   resuming: "Resuming",
+  migrating: "Migrating",
   failed: "Failed",
+}
+
+export function isSandboxTransitioning(status: SandboxStatus): boolean {
+  return (
+    status === "starting" ||
+    status === "pausing" ||
+    status === "resuming" ||
+    status === "migrating"
+  )
 }
 
 export const ACTIVITY_STATUS_VARIANT: Record<string, BadgeVariant> = {

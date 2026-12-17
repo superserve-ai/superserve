@@ -7,11 +7,13 @@ const recaptcha = vi.hoisted(() => ({
 }))
 const mockSendPasswordResetEmail = vi.fn()
 const mockCapture = vi.fn()
+const mockSearchParam = vi.fn()
 
 vi.mock("@superserve/ui", () => ({
   Button: (props: React.JSX.IntrinsicElements["button"]) => (
     <button {...props} />
   ),
+  cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
   Input: ({
     error,
     ...props
@@ -40,10 +42,19 @@ vi.mock("next/link", () => ({
   default: ({
     children,
     href,
+    className,
   }: {
     children: React.ReactNode
     href: string
-  }) => <a href={href}>{children}</a>,
+    className?: string
+  }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+}))
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => ({ get: mockSearchParam }),
 }))
 vi.mock("next/script", () => ({ default: () => null }))
 vi.mock("posthog-js/react", () => ({
@@ -54,6 +65,7 @@ vi.mock("@/lib/recaptcha/client", () => ({
     return recaptcha.siteKey
   },
   getRecaptchaToken: (...args: unknown[]) => recaptcha.getToken(...args),
+  markRecaptchaScriptFailed: () => {},
 }))
 vi.mock("./action", () => ({
   sendPasswordResetEmail: (...args: unknown[]) =>
@@ -67,7 +79,7 @@ function submit(email = "user@example.com") {
   fireEvent.change(screen.getByPlaceholderText("Email"), {
     target: { value: email },
   })
-  fireEvent.click(screen.getByRole("button", { name: "Send Reset Link" }))
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
 }
 
 describe("ForgotPasswordPage", () => {
@@ -76,6 +88,7 @@ describe("ForgotPasswordPage", () => {
     recaptcha.getToken.mockReset().mockResolvedValue(undefined)
     mockSendPasswordResetEmail.mockReset().mockResolvedValue({ success: true })
     mockCapture.mockReset()
+    mockSearchParam.mockReset().mockReturnValue(null)
   })
 
   it("sends the reCAPTCHA token and shows the sent state", async () => {
@@ -89,6 +102,7 @@ describe("ForgotPasswordPage", () => {
     expect(mockSendPasswordResetEmail).toHaveBeenCalledWith(
       "user@example.com",
       "recaptcha-token",
+      undefined,
     )
     expect(mockCapture).toHaveBeenCalledOnce()
   })
@@ -99,10 +113,40 @@ describe("ForgotPasswordPage", () => {
     submit()
 
     expect(
-      await screen.findByText(/We couldn't load our bot-check/),
+      await screen.findByText(
+        "Our bot check couldn't finish. Refresh the page and try again. If it still fails, turn off ad or content blockers for this site.",
+      ),
     ).toBeTruthy()
     expect(mockSendPasswordResetEmail).not.toHaveBeenCalled()
+    expect(mockCapture).toHaveBeenCalledExactlyOnceWith(
+      "auth_password_reset_failed",
+      { reason: "captcha_not_loaded" },
+    )
   })
+
+  it.each([
+    {
+      error: new TypeError("Failed to fetch"),
+      copy: "We couldn't send the reset email. Check your connection and try again.",
+    },
+    {
+      error: new Error("An unexpected response was received from the server."),
+      copy: "We couldn't send the reset email. Try again in a minute.",
+    },
+  ])(
+    "shows the expected reset email error for $error",
+    async ({ error, copy }) => {
+      mockSendPasswordResetEmail.mockRejectedValue(error)
+
+      submit()
+
+      expect(await screen.findByText(copy)).toBeTruthy()
+      expect(screen.queryByText("Check Your Email")).toBeNull()
+      expect(
+        screen.getByRole("button", { name: "Send reset link" }),
+      ).toBeEnabled()
+    },
+  )
 
   it("shows the server error and stays on the form", async () => {
     mockSendPasswordResetEmail.mockResolvedValue({
@@ -119,11 +163,138 @@ describe("ForgotPasswordPage", () => {
       ),
     ).toBeTruthy()
     expect(screen.queryByText("Check Your Email")).toBeNull()
-    expect(mockCapture).not.toHaveBeenCalled()
+    expect(mockCapture).toHaveBeenCalledExactlyOnceWith(
+      "auth_password_reset_failed",
+      { reason: "rate_limited" },
+    )
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Send Reset Link" }),
+        screen.getByRole("button", { name: "Send reset link" }),
       ).toHaveProperty("disabled", false),
+    )
+  })
+})
+
+describe("ForgotPasswordPage when recording a failure throws", () => {
+  beforeEach(() => {
+    recaptcha.siteKey = undefined
+    recaptcha.getToken.mockReset().mockResolvedValue(undefined)
+    mockSendPasswordResetEmail.mockReset()
+    mockCapture.mockReset().mockImplementation(() => {
+      throw new Error("before_send failed")
+    })
+    mockSearchParam.mockReset()
+  })
+
+  it("shows the sent state and records no failure after a successful reset", async () => {
+    mockSendPasswordResetEmail.mockResolvedValue({ success: true })
+
+    submit()
+
+    expect(await screen.findByText("Check Your Email")).toBeTruthy()
+    expect(mockCapture).toHaveBeenCalledOnce()
+    expect(mockCapture.mock.calls[0][0]).toBe("auth_password_reset_requested")
+  })
+
+  it.each([
+    {
+      path: "bot-check not loaded",
+      setup: () => {
+        recaptcha.siteKey = "site-key"
+      },
+      message: /Our bot check couldn't finish/,
+    },
+    {
+      path: "rate limited",
+      setup: () => {
+        mockSendPasswordResetEmail.mockResolvedValue({
+          success: false,
+          error: "Too many reset requests. Try again in a few minutes.",
+          errorCode: "rate_limited",
+        })
+      },
+      message: "Too many reset requests. Try again in a few minutes.",
+    },
+    {
+      path: "request error",
+      setup: () => {
+        mockSendPasswordResetEmail.mockRejectedValue(new Error("network"))
+      },
+      message: "We couldn't send the reset email. Try again in a minute.",
+    },
+  ])("still shows the $path message", async ({ setup, message }) => {
+    setup()
+
+    submit()
+
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(mockCapture).toHaveBeenCalledOnce()
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Send reset link" }),
+      ).toHaveProperty("disabled", false),
+    )
+  })
+})
+
+describe("forgot-password invite return path", () => {
+  beforeEach(() => {
+    recaptcha.siteKey = undefined
+    recaptcha.getToken.mockReset().mockResolvedValue(undefined)
+    mockSendPasswordResetEmail.mockReset().mockResolvedValue({ success: true })
+    mockCapture.mockReset()
+    mockSearchParam.mockReset()
+  })
+
+  it("passes a validated invite to the action, locks input and masks the echoed email", async () => {
+    const invite = `/invite/ssinv_use_${"T".repeat(43)}`
+    mockSearchParam.mockReturnValue(invite)
+    let resolve!: (value: { success: true }) => void
+    mockSendPasswordResetEmail.mockImplementation(
+      () =>
+        new Promise<{ success: true }>((done) => {
+          resolve = done
+        }),
+    )
+
+    submit("person@example.com")
+
+    await waitFor(() =>
+      expect(mockSendPasswordResetEmail).toHaveBeenCalledWith(
+        "person@example.com",
+        undefined,
+        invite,
+      ),
+    )
+    expect(screen.getByPlaceholderText("Email")).toHaveProperty(
+      "disabled",
+      true,
+    )
+    resolve({ success: true })
+    expect(await screen.findByText("person@example.com")).toHaveAttribute(
+      "data-mask",
+    )
+    const back = screen.getByRole("link", { name: "Back to sign in" })
+    expect(back).toHaveClass("ph-no-capture")
+    expect(
+      new URL(
+        back.getAttribute("href")!,
+        "https://console.example.com",
+      ).searchParams.get("next"),
+    ).toBe(invite)
+  })
+
+  it("drops non-invite paths", async () => {
+    mockSearchParam.mockReturnValue("/sandboxes")
+
+    submit("person@example.com")
+
+    await waitFor(() =>
+      expect(mockSendPasswordResetEmail).toHaveBeenCalledWith(
+        "person@example.com",
+        undefined,
+        undefined,
+      ),
     )
   })
 })

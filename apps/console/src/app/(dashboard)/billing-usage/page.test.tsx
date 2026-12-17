@@ -30,6 +30,7 @@ import { bucketLabel, formatUsageCost } from "./page-client"
 
 const useTeamPlan = vi.fn()
 vi.mock("@/hooks/use-billing-v2", () => ({
+  useTeamEntry: () => ({ data: null, isPending: false, isError: false }),
   useTeamPlan: (...args: unknown[]) => useTeamPlan(...args),
   useFreeAllowance: () => ({ data: undefined }),
   usePrepaidBalance: () => ({ data: undefined }),
@@ -226,7 +227,7 @@ describe("PlanUsagePage", () => {
     useBillingSummary.mockReturnValue({
       data: {
         billing_mode: "live",
-        checkout_available: true,
+        checkout_available: false,
         portal_available: true,
         payment_setup_required: false,
         permissions: {

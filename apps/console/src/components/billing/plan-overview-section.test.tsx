@@ -61,12 +61,22 @@ vi.mock("@superserve/ui", async (original) => ({
   useToast: () => ({ addToast: vi.fn() }),
 }))
 vi.mock("@/components/current-plan", () => ({
-  CurrentPlan: () => <div data-testid="legacy-plan" />,
+  CurrentPlan: ({ legacyTransition }: { legacyTransition?: boolean }) => (
+    <div data-testid="legacy-plan" data-legacy-transition={legacyTransition} />
+  ),
 }))
+const legacyTransition = vi.hoisted(() => ({ value: false }))
+vi.mock("@/hooks/use-legacy-plan-transition", () => ({
+  useLegacyPlanTransition: () => legacyTransition.value,
+}))
+beforeEach(() => {
+  legacyTransition.value = false
+})
 vi.mock("@/hooks/use-pricing-version", () => ({
   usePricingVersion: mocks.version,
 }))
 vi.mock("@/hooks/use-billing-v2", () => ({
+  useTeamEntry: () => ({ data: null, isPending: false, isError: false }),
   useTeamPlan: mocks.plan,
   useFreeAllowance: mocks.allowance,
   useAllowancePricing: mocks.pricing,
@@ -159,6 +169,19 @@ beforeEach(() => {
 })
 
 describe("PlanOverviewSection with pricing v2 off", () => {
+  it.each([null, plan({ kind: "legacy_payg" })])(
+    "passes migration status to the current plan for %j",
+    (assigned) => {
+      legacyTransition.value = true
+      mocks.plan.mockReturnValue({ data: assigned, isError: false })
+      render(<PlanOverviewSection summary={summary} />)
+      expect(screen.getByTestId("legacy-plan")).toHaveAttribute(
+        "data-legacy-transition",
+        "true",
+      )
+    },
+  )
+
   it("keeps an assigned team's settings change-plan link available after rollback", () => {
     mocks.version.mockReturnValue("legacy")
     mocks.plan.mockReturnValue({
@@ -955,4 +978,49 @@ it("doesn't promise postpaid overages for a credit-funded plan", () => {
     screen.queryByText(/beyond the included usage, billed at usage rates/),
   ).toBeNull()
   expect(screen.queryByText(/at the end of the period/)).toBeNull()
+})
+
+describe("independently available plan data", () => {
+  it("shows known subscription details with unavailable usage and no payment authority", () => {
+    mocks.plan.mockReturnValue({ data: plan({}), isError: false })
+    render(<PlanOverviewSection />)
+    expect(screen.getAllByText("Pro").length).toBeGreaterThan(0)
+    expect(screen.getByText("Subscription")).toBeTruthy()
+    expect(screen.getByText("Usage couldn't be loaded.")).toBeTruthy()
+    expect(screen.queryByText(/\$250|\$0|of .* used/)).toBeNull()
+    expect(
+      screen.queryByRole("link", { name: /Upgrade|Add more|Manage/ }),
+    ).toBeNull()
+  })
+
+  it("retains independently loaded free allowance while withholding management", () => {
+    mocks.plan.mockReturnValue({
+      data: plan({ key: "free", kind: "free", name: "Free" }),
+      isError: false,
+    })
+    mocks.allowance.mockReturnValue({ data: allowance({}) })
+    render(<PlanOverviewSection />)
+    expect(screen.getByText("Free")).toBeTruthy()
+    expect(
+      screen.getByText("Daily compute allowance", { exact: false }),
+    ).toBeTruthy()
+    expect(screen.queryByRole("link", { name: "Upgrade" })).toBeNull()
+  })
+
+  it("does not infer a plan from a null assignment without a summary", () => {
+    render(<PlanOverviewSection />)
+    expect(screen.getByText("Plan details are unavailable.")).toBeTruthy()
+    expect(screen.queryByTestId("legacy-plan")).toBeNull()
+  })
+
+  it("shows a known legacy assignment without manufacturing its account or credits", () => {
+    mocks.plan.mockReturnValue({
+      data: plan({ kind: "legacy_payg", name: "Legacy" }),
+      isError: false,
+    })
+    render(<PlanOverviewSection />)
+    expect(screen.getByText("Legacy")).toBeTruthy()
+    expect(screen.queryByText(/\$250|\$0|Credits remaining/)).toBeNull()
+    expect(screen.queryByTestId("legacy-plan")).toBeNull()
+  })
 })

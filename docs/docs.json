@@ -1,6 +1,6 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "luma",
+  "theme": "sequoia",
   "name": "Superserve",
   "colors": {
     "primary": "#B2FAB4",
@@ -40,6 +40,10 @@
         "type": "github",
         "label": "GitHub",
         "href": "https://github.com/superserve-ai/superserve"
+      },
+      {
+        "label": "Log in",
+        "href": "https://console.superserve.ai/auth/signin/?utm_source=docs&utm_medium=navbar"
       }
     ],
     "primary": {
@@ -52,6 +56,45 @@
     "options": ["copy", "view", "claude", "mcp", "add-mcp", "cursor", "vscode"]
   },
   "redirects": [
+    {
+      "source": "/guides/migrate-from-blaxel",
+      "destination": "/quickstart#where-to-go-next",
+      "permanent": true
+    },
+    {
+      "source": "/sandbox/memory",
+      "destination": "/sandbox/live-memory-resizing"
+    },
+    {
+      "source": "/integrations/managed-agents/claude-managed-agents",
+      "destination": "/integrations/agent-platforms/claude-managed-agents",
+      "permanent": true
+    },
+    {
+      "source": "/integrations/managed-agents/cursor-cloud-agents",
+      "destination": "/integrations/agent-platforms/cursor-cloud-agents",
+      "permanent": true
+    },
+    {
+      "source": "/integrations/managed-agents/omnara",
+      "destination": "/integrations/agent-platforms/omnara",
+      "permanent": true
+    },
+    {
+      "source": "/integrations/personal-agents/qm",
+      "destination": "/integrations/agent-platforms/qm",
+      "permanent": true
+    },
+    {
+      "source": "/integrations/managed-agents",
+      "destination": "/integrations/overview#agent-platforms",
+      "permanent": true
+    },
+    {
+      "source": "/integrations/managed-agents/:slug*",
+      "destination": "/integrations/agent-platforms/:slug*",
+      "permanent": true
+    },
     {
       "source": "/integrations/virtual-filesystems/mesa",
       "destination": "/storage/archil"
@@ -66,18 +109,20 @@
     }
   ],
   "navigation": {
-    "anchors": [
+    "tabs": [
       {
-        "anchor": "Documentation",
+        "tab": "Documentation",
         "icon": "book-open",
         "groups": [
           {
             "group": "Get Started",
-            "pages": ["introduction", "quickstart", "api-key", "cli"]
-          },
-          {
-            "group": "Guides",
-            "pages": ["sandbox/desktop", "guides/run-ci-jobs", "sandbox/docker"]
+            "pages": [
+              "introduction",
+              "quickstart",
+              "api-key",
+              "cli",
+              "integrations/mcp"
+            ]
           },
           {
             "group": "Sandbox",
@@ -85,6 +130,9 @@
               "sandbox/create",
               "sandbox/connect",
               "sandbox/lifecycle",
+              "sandbox/size",
+              "sandbox/live-memory-resizing",
+              "sandbox/live-cpu-resizing",
               "sandbox/snapshots",
               "sandbox/metadata",
               "sandbox/networking",
@@ -134,7 +182,118 @@
         ]
       },
       {
-        "anchor": "SDK Reference",
+        "tab": "Guides",
+        "icon": "puzzle-piece",
+        "groups": [
+          {
+            "group": "Use cases",
+            "pages": [
+              "guides/run-ci-jobs",
+              "guides/code-interpreter",
+              "guides/coding-agents",
+              "sandbox/desktop",
+              "sandbox/docker",
+              "guides/evals-and-rl",
+              "guides/headless-browser"
+            ]
+          },
+          {
+            "group": "Migrate",
+            "pages": [
+              "guides/migrate-from-cloudflare",
+              "guides/migrate-from-daytona",
+              "guides/migrate-from-e2b",
+              "guides/migrate-from-modal",
+              "guides/migrate-from-vercel-sandbox"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/overview",
+              {
+                "group": "Coding agents",
+                "expanded": true,
+                "pages": [
+                  "integrations/coding-agents/acp",
+                  "integrations/coding-agents/amp",
+                  "integrations/coding-agents/claude",
+                  "integrations/coding-agents/codex",
+                  "integrations/coding-agents/copilot-cli",
+                  "integrations/coding-agents/grok",
+                  "integrations/coding-agents/kilocode",
+                  "integrations/coding-agents/openhands",
+                  "integrations/coding-agents/opencode",
+                  "integrations/coding-agents/pi"
+                ]
+              },
+              {
+                "group": "Agent platforms",
+                "expanded": true,
+                "pages": [
+                  "integrations/agent-platforms/claude-managed-agents",
+                  "integrations/agent-platforms/cursor-cloud-agents",
+                  "integrations/agent-platforms/omnara",
+                  "integrations/agent-platforms/qm"
+                ]
+              },
+              {
+                "group": "Agent frameworks",
+                "expanded": true,
+                "pages": [
+                  "integrations/agent-harnesses/agno",
+                  "integrations/agent-harnesses/claude-agent-sdk",
+                  "integrations/agent-harnesses/crewai",
+                  "integrations/agent-harnesses/dspy",
+                  "integrations/agent-harnesses/flue",
+                  "integrations/agent-harnesses/google-adk",
+                  "integrations/agent-harnesses/langchain",
+                  "integrations/agent-harnesses/letta",
+                  "integrations/agent-harnesses/mastra",
+                  "integrations/agent-harnesses/openai-agents-sdk",
+                  "integrations/agent-harnesses/pydantic-ai",
+                  "integrations/agent-harnesses/sandcastle",
+                  "integrations/agent-harnesses/vercel-ai-sdk",
+                  "integrations/agent-harnesses/vercel-eve"
+                ]
+              },
+              {
+                "group": "Personal agents",
+                "expanded": true,
+                "pages": [
+                  "integrations/personal-agents/hermes",
+                  "integrations/personal-agents/openclaw"
+                ]
+              },
+              {
+                "group": "Computer use models",
+                "expanded": true,
+                "pages": [
+                  "integrations/computer-use/claude",
+                  "integrations/computer-use/openai"
+                ]
+              },
+              {
+                "group": "Evaluation and RL frameworks",
+                "expanded": true,
+                "pages": [
+                  "integrations/evaluations/harbor",
+                  "integrations/reinforcement-learning/trl",
+                  "integrations/reinforcement-learning/nemo-gym",
+                  "integrations/evaluations/openenv"
+                ]
+              },
+              {
+                "group": "Developer tools",
+                "expanded": true,
+                "pages": ["integrations/dev-tools/crabbox"]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "SDK",
         "icon": "code",
         "groups": [
           {
@@ -151,7 +310,7 @@
         ]
       },
       {
-        "anchor": "REST API",
+        "tab": "REST API",
         "icon": "server",
         "groups": [
           {
@@ -160,6 +319,8 @@
               "GET /sandboxes",
               "POST /sandboxes",
               "GET /sandboxes/{sandbox_id}",
+              "GET /sandboxes/{sandbox_id}/metrics",
+              "POST /sandboxes/lookup",
               "PATCH /sandboxes/{sandbox_id}",
               "DELETE /sandboxes/{sandbox_id}",
               "POST /sandboxes/{sandbox_id}/pause",
@@ -179,6 +340,7 @@
               "POST /sandboxes/{sandbox_id}/snapshot",
               "GET /sandboxes/{sandbox_id}/snapshots",
               "GET /snapshots/{snapshot_id}",
+              "POST /snapshots/{snapshot_id}/replicas",
               "PATCH /snapshots/{snapshot_id}",
               "DELETE /snapshots/{snapshot_id}"
             ]
@@ -202,6 +364,7 @@
               "POST /templates",
               "GET /templates/{template_id}",
               "DELETE /templates/{template_id}",
+              "GET /templates/{template_id}/distribution",
               "GET /templates/{template_id}/builds",
               "POST /templates/{template_id}/builds",
               "GET /templates/{template_id}/builds/{build_id}",
@@ -225,101 +388,41 @@
             ]
           },
           {
-            "group": "Team Management",
+            "group": "Teams",
             "pages": [
               "PATCH /teams/{team_id}",
-              "GET /teams/{team_id}/members",
-              "POST /teams/{team_id}/members",
-              "DELETE /teams/{team_id}/members/{user_id}",
-              "GET /teams/{team_id}/roles",
-              "POST /teams/{team_id}/roles",
-              "DELETE /teams/{team_id}/roles/{assignment_id}",
-              "GET /teams/{team_id}/invitations",
-              "POST /teams/{team_id}/invitations",
-              "POST /teams/{team_id}/invitations/{invitation_id}/resend",
-              "POST /teams/{team_id}/invitations/{invitation_id}/revoke",
-              "POST /teams/{team_id}/invitations/{invitation_id}/delivery",
-              "POST /teams/{team_id}/leave"
+              "POST /teams/{team_id}/leave",
+              "GET /activity",
+              {
+                "group": "Members",
+                "pages": [
+                  "GET /teams/{team_id}/members",
+                  "POST /teams/{team_id}/members",
+                  "DELETE /teams/{team_id}/members/{user_id}"
+                ]
+              },
+              {
+                "group": "Roles",
+                "pages": [
+                  "GET /teams/{team_id}/roles",
+                  "POST /teams/{team_id}/roles",
+                  "DELETE /teams/{team_id}/roles/{assignment_id}"
+                ]
+              },
+              {
+                "group": "Invitations",
+                "pages": [
+                  "GET /teams/{team_id}/invitations",
+                  "POST /teams/{team_id}/invitations",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/resend",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/revoke",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/delivery"
+                ]
+              }
             ]
-          },
-          {
-            "group": "Activity",
-            "pages": ["GET /activity"]
           }
         ],
         "openapi": "https://api.superserve.ai/openapi.yaml"
-      },
-      {
-        "anchor": "Integrations",
-        "icon": "puzzle-piece",
-        "groups": [
-          {
-            "group": "Overview",
-            "pages": ["integrations/overview"]
-          },
-          {
-            "group": "Coding Agents",
-            "pages": [
-              "integrations/coding-agents/claude",
-              "integrations/coding-agents/codex",
-              "integrations/coding-agents/kilocode",
-              "integrations/coding-agents/opencode",
-              "integrations/coding-agents/pi"
-            ]
-          },
-          {
-            "group": "Agent Frameworks",
-            "pages": [
-              "integrations/agent-harnesses/agno",
-              "integrations/agent-harnesses/claude-agent-sdk",
-              "integrations/agent-harnesses/crewai",
-              "integrations/agent-harnesses/dspy",
-              "integrations/agent-harnesses/flue",
-              "integrations/agent-harnesses/google-adk",
-              "integrations/agent-harnesses/langchain",
-              "integrations/agent-harnesses/letta",
-              "integrations/agent-harnesses/mastra",
-              "integrations/agent-harnesses/openai-agents-sdk",
-              "integrations/agent-harnesses/pydantic-ai",
-              "integrations/agent-harnesses/vercel-ai-sdk"
-            ]
-          },
-          {
-            "group": "Personal Agents",
-            "pages": [
-              "integrations/personal-agents/hermes",
-              "integrations/personal-agents/openclaw",
-              "integrations/personal-agents/qm"
-            ]
-          },
-          {
-            "group": "Managed Agents",
-            "pages": [
-              "integrations/managed-agents/claude-managed-agents",
-              "integrations/managed-agents/cursor-cloud-agents",
-              "integrations/managed-agents/omnara"
-            ]
-          },
-          {
-            "group": "Evaluations",
-            "pages": [
-              "integrations/evaluations/harbor",
-              "integrations/evaluations/openenv"
-            ]
-          },
-          {
-            "group": "Reinforcement Learning",
-            "pages": ["integrations/reinforcement-learning/trl"]
-          },
-          {
-            "group": "MCP & Tools",
-            "pages": ["integrations/mcp"]
-          },
-          {
-            "group": "Computer Use",
-            "pages": ["integrations/computer-use/openai"]
-          }
-        ]
       }
     ]
   },

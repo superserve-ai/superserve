@@ -37,7 +37,14 @@ from .sandbox import Sandbox
 from .secrets import Secret
 from .snapshots import Snapshot
 from .template import Template
+from .volume import Volume
+from .async_volume import AsyncVolume
 from .types import (
+    VolumeInfo,
+    VolumeStatus,
+    VolumeAttachment,
+    VolumeAttachmentStatus,
+    SandboxVolumeMount,
     BuildLogEvent,
     BuildLogStream,
     BuildStep,
@@ -57,6 +64,15 @@ from .types import (
     ProxyAuditEvent,
     RunStep,
     SandboxInfo,
+    SandboxMetrics,
+    SandboxMetricsStatus,
+    SandboxMeasurementSource,
+    SandboxCpuMetrics,
+    SandboxCpuUsage,
+    SandboxMemoryMetrics,
+    SandboxMemoryUsage,
+    SandboxDiskMetrics,
+    SandboxDiskUsage,
     SandboxSecretBinding,
     SandboxStatus,
     SecretAuthType,
@@ -69,15 +85,23 @@ from .types import (
     TemplateBuildInfo,
     TemplateBuildStatus,
     TemplateInfo,
+    TemplateSizeRange,
     TemplateStatus,
     UserStep,
     UserStepValue,
     WorkdirStep,
 )
 
-__version__ = "0.11.6"
+__version__ = "0.14.1"
 
 __all__ = [
+    "Volume",
+    "AsyncVolume",
+    "VolumeInfo",
+    "VolumeStatus",
+    "VolumeAttachment",
+    "VolumeAttachmentStatus",
+    "SandboxVolumeMount",
     "AsyncCommandSession",
     "AsyncDesktop",
     "Desktop",
@@ -122,6 +146,15 @@ __all__ = [
     "Sandbox",
     "SandboxError",
     "SandboxInfo",
+    "SandboxMetrics",
+    "SandboxMetricsStatus",
+    "SandboxMeasurementSource",
+    "SandboxCpuMetrics",
+    "SandboxCpuUsage",
+    "SandboxMemoryMetrics",
+    "SandboxMemoryUsage",
+    "SandboxDiskMetrics",
+    "SandboxDiskUsage",
     "SandboxSecretBinding",
     "SandboxStatus",
     "SandboxTimeoutError",
@@ -139,6 +172,7 @@ __all__ = [
     "TemplateBuildInfo",
     "TemplateBuildStatus",
     "TemplateInfo",
+    "TemplateSizeRange",
     "TemplateStatus",
     "UserStep",
     "UserStepValue",

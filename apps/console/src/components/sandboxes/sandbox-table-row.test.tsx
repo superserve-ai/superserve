@@ -53,13 +53,13 @@ const sandbox: SandboxListItem = {
 }
 const href = `/sandboxes/${sandbox.id}/`
 
-function mount() {
+function mount(row: SandboxListItem = sandbox) {
   const onToggle = vi.fn()
   render(
     <table>
       <tbody>
         <SandboxTableRow
-          sandbox={sandbox}
+          sandbox={row}
           selected={false}
           onToggle={onToggle}
           onConnect={vi.fn()}
@@ -189,4 +189,43 @@ describe("SandboxTableRow accessibility", () => {
       expect(linkPush).toHaveBeenCalledTimes(0)
     },
   )
+})
+
+describe("SandboxTableRow memory", () => {
+  it("shows the memory a growable sandbox holds within its range", () => {
+    mount({ ...sandbox, memory_max_mib: 4096, memory_current_mib: 3072 })
+    expect(
+      screen.getByRole("cell", { name: "2CPU | 3072 of 1024–4096MB" }),
+    ).toBeInTheDocument()
+  })
+
+  it("shows only the range until the current size is known", () => {
+    mount({ ...sandbox, memory_max_mib: 4096, memory_current_mib: null })
+    expect(
+      screen.getByRole("cell", { name: "2CPU | 1024–4096MB" }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe("SandboxTableRow lifecycle actions", () => {
+  it.each([
+    ["starting", "Starting…"],
+    ["pausing", "Pausing…"],
+    ["resuming", "Resuming…"],
+    ["migrating", "Migrating…"],
+    ["failed", "Failed"],
+  ] as [SandboxListItem["status"], string][])(
+    "does not offer Start or Stop while %s",
+    (status, label) => {
+      mount({ ...sandbox, status })
+      expect(screen.getByRole("button", { name: label })).toBeDisabled()
+      expect(screen.queryByRole("button", { name: "Start" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
+    },
+  )
+
+  it("allows Start after the sandbox is paused", () => {
+    mount({ ...sandbox, status: "paused" })
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled()
+  })
 })

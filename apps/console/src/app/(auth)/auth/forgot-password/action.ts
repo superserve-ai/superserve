@@ -3,7 +3,9 @@
 import { headers } from "next/headers"
 import * as z from "zod"
 
+import { inviteReturnPath } from "@/lib/auth/invite-return-path"
 import { type AuthRateLimit, consumeAuthRateLimit } from "@/lib/auth/rate-limit"
+import { AUTH_MESSAGES } from "@/lib/auth/sign-in-messages"
 import { isSignupReviewBlocked } from "@/lib/auth/signup-review"
 import { sendEmail } from "@/lib/email/send"
 import { PasswordResetEmail } from "@/lib/email/templates/password-reset"
@@ -47,6 +49,7 @@ export const sendPasswordResetEmail = async (
   // Server actions expose an RPC endpoint with no runtime type enforcement.
   email: unknown,
   recaptchaToken?: unknown,
+  next?: unknown,
 ): Promise<
   | { success: true }
   | {
@@ -59,7 +62,7 @@ export const sendPasswordResetEmail = async (
   if (!recaptcha.verified) {
     return {
       success: false,
-      error: "We couldn't verify you're human. Please try again.",
+      error: AUTH_MESSAGES.botCheckFailed,
       errorCode: "captcha_failed",
     }
   }
@@ -68,7 +71,7 @@ export const sendPasswordResetEmail = async (
   if (recaptcha.providerOutcome === "unavailable") {
     return {
       success: false,
-      error: "We couldn't reach our bot-check. Please try again in a minute.",
+      error: AUTH_MESSAGES.botCheckUnavailable,
       errorCode: "captcha_unavailable",
     }
   }
@@ -102,7 +105,8 @@ export const sendPasswordResetEmail = async (
 
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL || "https://console.superserve.ai"
-    const redirectTo = `${appUrl}/auth/callback?next=/auth/reset-password`
+    const invite = inviteReturnPath(typeof next === "string" ? next : undefined)
+    const redirectTo = `${appUrl}/auth/callback?next=/auth/reset-password${invite ? `&${new URLSearchParams({ invite })}` : ""}`
 
     const { data, error } = await supabase.auth.admin.generateLink({
       type: "recovery",
