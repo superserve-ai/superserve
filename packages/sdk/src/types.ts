@@ -285,10 +285,28 @@ export interface SandboxCreateOptions extends ConnectionOptions {
   previewAccess?: PreviewAccessPolicy
 }
 
+/**
+ * Statuses `Sandbox.list` can filter on. A deleted sandbox is not listable:
+ * every listing is scoped to the sandboxes a team still has, so filtering for
+ * `deleted` is refused rather than answered with an empty page. To learn which
+ * of a set of ids are gone, post them to `/sandboxes/lookup`.
+ */
+export type SandboxListStatus = Exclude<SandboxStatus, "deleted">
+
+// Compile-time guard, because tests are not typechecked here (tsconfig
+// includes only src): redefining the type above as a plain union would
+// otherwise reintroduce a filter the API refuses, with nothing to catch it.
+// The constraint is what does the work — a type that still admits "deleted"
+// fails to satisfy `extends never` and stops the build.
+type AssertEmpty<T extends never> = T
+export type _DeletedIsNotListable = AssertEmpty<
+  Extract<SandboxListStatus, "deleted">
+>
+
 export interface SandboxListOptions extends ConnectionOptions {
   metadata?: Record<string, string>
   /** Match one status or any status in a nonempty list. */
-  status?: SandboxStatus | readonly SandboxStatus[]
+  status?: SandboxListStatus | readonly SandboxListStatus[]
   /** Maximum rows to return. Omit to return the full list. */
   limit?: number
   /** Rows to skip; combine with `limit` to page. */

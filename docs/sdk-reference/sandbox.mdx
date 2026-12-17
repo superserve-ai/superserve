@@ -125,6 +125,11 @@ List sandboxes on the authenticated team. `metadata` returns only sandboxes
 matching every key-value pair you pass; `status` filters to one lifecycle
 state; `limit`/`offset` page through the list.
 
+A listing covers the sandboxes the team still has, so `deleted` is not a
+status you can filter on — asking for it returns `400` rather than an empty
+page. To find out which of a set of ids were deleted, see
+[Check whether a sandbox was deleted](/sandbox/lifecycle#check-whether-a-sandbox-was-deleted).
+
 <CodeGroup>
 ```typescript TypeScript
 const all = await Sandbox.list()

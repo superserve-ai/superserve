@@ -61,7 +61,10 @@
       "destination": "/quickstart#where-to-go-next",
       "permanent": true
     },
-    { "source": "/sandbox/memory", "destination": "/sandbox/live-memory-resizing" },
+    {
+      "source": "/sandbox/memory",
+      "destination": "/sandbox/live-memory-resizing"
+    },
     {
       "source": "/integrations/managed-agents/claude-managed-agents",
       "destination": "/integrations/agent-platforms/claude-managed-agents",
@@ -337,6 +340,7 @@
               "POST /sandboxes/{sandbox_id}/snapshot",
               "GET /sandboxes/{sandbox_id}/snapshots",
               "GET /snapshots/{snapshot_id}",
+              "POST /snapshots/{snapshot_id}/replicas",
               "PATCH /snapshots/{snapshot_id}",
               "DELETE /snapshots/{snapshot_id}"
             ]
@@ -360,6 +364,7 @@
               "POST /templates",
               "GET /templates/{template_id}",
               "DELETE /templates/{template_id}",
+              "GET /templates/{template_id}/distribution",
               "GET /templates/{template_id}/builds",
               "POST /templates/{template_id}/builds",
               "GET /templates/{template_id}/builds/{build_id}",
