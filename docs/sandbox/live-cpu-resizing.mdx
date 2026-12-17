@@ -61,6 +61,8 @@ curl -X POST https://api.superserve.ai/sandboxes \
 
 `vcpu_max` must be at least `vcpu` and within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `vcpu`.
 
+In the rare case a sandbox has to be restored from a disk backup instead of its saved memory, it comes back at its starting vCPUs and stays there.
+
 ## How it works
 
 It's automatic: no API calls, no restarts, and no changes to your code.
