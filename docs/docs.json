@@ -1,6 +1,6 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "luma",
+  "theme": "sequoia",
   "name": "Superserve",
   "colors": {
     "primary": "#B2FAB4",
@@ -40,6 +40,10 @@
         "type": "github",
         "label": "GitHub",
         "href": "https://github.com/superserve-ai/superserve"
+      },
+      {
+        "label": "Log in",
+        "href": "https://console.superserve.ai/auth/signin/?utm_source=docs&utm_medium=navbar"
       }
     ],
     "primary": {
@@ -52,7 +56,15 @@
     "options": ["copy", "view", "claude", "mcp", "add-mcp", "cursor", "vscode"]
   },
   "redirects": [
-    { "source": "/sandbox/memory", "destination": "/sandbox/live-memory-resizing" },
+    {
+      "source": "/guides/migrate-from-blaxel",
+      "destination": "/quickstart#where-to-go-next",
+      "permanent": true
+    },
+    {
+      "source": "/sandbox/memory",
+      "destination": "/sandbox/live-memory-resizing"
+    },
     {
       "source": "/integrations/managed-agents/claude-managed-agents",
       "destination": "/integrations/agent-platforms/claude-managed-agents",
@@ -97,9 +109,9 @@
     }
   ],
   "navigation": {
-    "anchors": [
+    "tabs": [
       {
-        "anchor": "Documentation",
+        "tab": "Documentation",
         "icon": "book-open",
         "groups": [
           {
@@ -118,7 +130,9 @@
               "sandbox/create",
               "sandbox/connect",
               "sandbox/lifecycle",
+              "sandbox/size",
               "sandbox/live-memory-resizing",
+              "sandbox/live-cpu-resizing",
               "sandbox/snapshots",
               "sandbox/metadata",
               "sandbox/networking",
@@ -168,123 +182,7 @@
         ]
       },
       {
-        "anchor": "SDK Reference",
-        "icon": "code",
-        "groups": [
-          {
-            "group": "Reference",
-            "pages": [
-              "sdk-reference/sandbox",
-              "sdk-reference/secret",
-              "sdk-reference/snapshot",
-              "sdk-reference/template",
-              "sdk-reference/commands",
-              "sdk-reference/files"
-            ]
-          }
-        ]
-      },
-      {
-        "anchor": "REST API",
-        "icon": "server",
-        "groups": [
-          {
-            "group": "Sandboxes",
-            "pages": [
-              "GET /sandboxes",
-              "POST /sandboxes",
-              "GET /sandboxes/{sandbox_id}",
-              "PATCH /sandboxes/{sandbox_id}",
-              "DELETE /sandboxes/{sandbox_id}",
-              "POST /sandboxes/{sandbox_id}/pause",
-              "POST /sandboxes/{sandbox_id}/resume",
-              "POST /sandboxes/{sandbox_id}/activate",
-              "GET /sandboxes/{sandbox_id}/network",
-              "GET /sandboxes/{sandbox_id}/preview-ports",
-              "POST /sandboxes/{sandbox_id}/preview-ports",
-              "DELETE /sandboxes/{sandbox_id}/preview-ports/{port}",
-              "POST /sandboxes/{sandbox_id}/preview-ports/{port}/token",
-              "POST /sandboxes/{sandbox_id}/preview-ports/{port}/token/rotate"
-            ]
-          },
-          {
-            "group": "Snapshots",
-            "pages": [
-              "POST /sandboxes/{sandbox_id}/snapshot",
-              "GET /sandboxes/{sandbox_id}/snapshots",
-              "GET /snapshots/{snapshot_id}",
-              "PATCH /snapshots/{snapshot_id}",
-              "DELETE /snapshots/{snapshot_id}"
-            ]
-          },
-          {
-            "group": "Exec",
-            "pages": ["POST /exec", "POST /exec/stream", "GET /exec/connect"]
-          },
-          {
-            "group": "Files",
-            "pages": [
-              "GET /sandboxes/{sandbox_id}/files",
-              "GET /files",
-              "POST /files"
-            ]
-          },
-          {
-            "group": "Templates",
-            "pages": [
-              "GET /templates",
-              "POST /templates",
-              "GET /templates/{template_id}",
-              "DELETE /templates/{template_id}",
-              "GET /templates/{template_id}/builds",
-              "POST /templates/{template_id}/builds",
-              "GET /templates/{template_id}/builds/{build_id}",
-              "DELETE /templates/{template_id}/builds/{build_id}",
-              "GET /templates/{template_id}/builds/{build_id}/logs"
-            ]
-          },
-          {
-            "group": "Secrets",
-            "pages": [
-              "POST /secrets",
-              "GET /secrets",
-              "GET /secrets/{name}",
-              "PATCH /secrets/{name}",
-              "DELETE /secrets/{name}",
-              "POST /sandboxes/{sandbox_id}/secrets",
-              "DELETE /sandboxes/{sandbox_id}/secrets/{env_key}",
-              "GET /secrets/{name}/audit",
-              "GET /secrets/{name}/sandboxes",
-              "GET /providers"
-            ]
-          },
-          {
-            "group": "Team Management",
-            "pages": [
-              "PATCH /teams/{team_id}",
-              "GET /teams/{team_id}/members",
-              "POST /teams/{team_id}/members",
-              "DELETE /teams/{team_id}/members/{user_id}",
-              "GET /teams/{team_id}/roles",
-              "POST /teams/{team_id}/roles",
-              "DELETE /teams/{team_id}/roles/{assignment_id}",
-              "GET /teams/{team_id}/invitations",
-              "POST /teams/{team_id}/invitations",
-              "POST /teams/{team_id}/invitations/{invitation_id}/resend",
-              "POST /teams/{team_id}/invitations/{invitation_id}/revoke",
-              "POST /teams/{team_id}/invitations/{invitation_id}/delivery",
-              "POST /teams/{team_id}/leave"
-            ]
-          },
-          {
-            "group": "Activity",
-            "pages": ["GET /activity"]
-          }
-        ],
-        "openapi": "https://api.superserve.ai/openapi.yaml"
-      },
-      {
-        "anchor": "Guides",
+        "tab": "Guides",
         "icon": "puzzle-piece",
         "groups": [
           {
@@ -300,6 +198,16 @@
             ]
           },
           {
+            "group": "Migrate",
+            "pages": [
+              "guides/migrate-from-cloudflare",
+              "guides/migrate-from-daytona",
+              "guides/migrate-from-e2b",
+              "guides/migrate-from-modal",
+              "guides/migrate-from-vercel-sandbox"
+            ]
+          },
+          {
             "group": "Integrations",
             "pages": [
               "integrations/overview",
@@ -307,9 +215,14 @@
                 "group": "Coding agents",
                 "expanded": true,
                 "pages": [
+                  "integrations/coding-agents/acp",
+                  "integrations/coding-agents/amp",
                   "integrations/coding-agents/claude",
                   "integrations/coding-agents/codex",
+                  "integrations/coding-agents/copilot-cli",
+                  "integrations/coding-agents/grok",
                   "integrations/coding-agents/kilocode",
+                  "integrations/coding-agents/openhands",
                   "integrations/coding-agents/opencode",
                   "integrations/coding-agents/pi"
                 ]
@@ -339,7 +252,9 @@
                   "integrations/agent-harnesses/mastra",
                   "integrations/agent-harnesses/openai-agents-sdk",
                   "integrations/agent-harnesses/pydantic-ai",
-                  "integrations/agent-harnesses/vercel-ai-sdk"
+                  "integrations/agent-harnesses/sandcastle",
+                  "integrations/agent-harnesses/vercel-ai-sdk",
+                  "integrations/agent-harnesses/vercel-eve"
                 ]
               },
               {
@@ -376,6 +291,138 @@
             ]
           }
         ]
+      },
+      {
+        "tab": "SDK",
+        "icon": "code",
+        "groups": [
+          {
+            "group": "Reference",
+            "pages": [
+              "sdk-reference/sandbox",
+              "sdk-reference/secret",
+              "sdk-reference/snapshot",
+              "sdk-reference/template",
+              "sdk-reference/commands",
+              "sdk-reference/files"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "REST API",
+        "icon": "server",
+        "groups": [
+          {
+            "group": "Sandboxes",
+            "pages": [
+              "GET /sandboxes",
+              "POST /sandboxes",
+              "GET /sandboxes/{sandbox_id}",
+              "GET /sandboxes/{sandbox_id}/metrics",
+              "POST /sandboxes/lookup",
+              "PATCH /sandboxes/{sandbox_id}",
+              "DELETE /sandboxes/{sandbox_id}",
+              "POST /sandboxes/{sandbox_id}/pause",
+              "POST /sandboxes/{sandbox_id}/resume",
+              "POST /sandboxes/{sandbox_id}/activate",
+              "GET /sandboxes/{sandbox_id}/network",
+              "GET /sandboxes/{sandbox_id}/preview-ports",
+              "POST /sandboxes/{sandbox_id}/preview-ports",
+              "DELETE /sandboxes/{sandbox_id}/preview-ports/{port}",
+              "POST /sandboxes/{sandbox_id}/preview-ports/{port}/token",
+              "POST /sandboxes/{sandbox_id}/preview-ports/{port}/token/rotate"
+            ]
+          },
+          {
+            "group": "Snapshots",
+            "pages": [
+              "POST /sandboxes/{sandbox_id}/snapshot",
+              "GET /sandboxes/{sandbox_id}/snapshots",
+              "GET /snapshots/{snapshot_id}",
+              "POST /snapshots/{snapshot_id}/replicas",
+              "PATCH /snapshots/{snapshot_id}",
+              "DELETE /snapshots/{snapshot_id}"
+            ]
+          },
+          {
+            "group": "Exec",
+            "pages": ["POST /exec", "POST /exec/stream", "GET /exec/connect"]
+          },
+          {
+            "group": "Files",
+            "pages": [
+              "GET /sandboxes/{sandbox_id}/files",
+              "GET /files",
+              "POST /files"
+            ]
+          },
+          {
+            "group": "Templates",
+            "pages": [
+              "GET /templates",
+              "POST /templates",
+              "GET /templates/{template_id}",
+              "DELETE /templates/{template_id}",
+              "GET /templates/{template_id}/distribution",
+              "GET /templates/{template_id}/builds",
+              "POST /templates/{template_id}/builds",
+              "GET /templates/{template_id}/builds/{build_id}",
+              "DELETE /templates/{template_id}/builds/{build_id}",
+              "GET /templates/{template_id}/builds/{build_id}/logs"
+            ]
+          },
+          {
+            "group": "Secrets",
+            "pages": [
+              "POST /secrets",
+              "GET /secrets",
+              "GET /secrets/{name}",
+              "PATCH /secrets/{name}",
+              "DELETE /secrets/{name}",
+              "POST /sandboxes/{sandbox_id}/secrets",
+              "DELETE /sandboxes/{sandbox_id}/secrets/{env_key}",
+              "GET /secrets/{name}/audit",
+              "GET /secrets/{name}/sandboxes",
+              "GET /providers"
+            ]
+          },
+          {
+            "group": "Teams",
+            "pages": [
+              "PATCH /teams/{team_id}",
+              "POST /teams/{team_id}/leave",
+              "GET /activity",
+              {
+                "group": "Members",
+                "pages": [
+                  "GET /teams/{team_id}/members",
+                  "POST /teams/{team_id}/members",
+                  "DELETE /teams/{team_id}/members/{user_id}"
+                ]
+              },
+              {
+                "group": "Roles",
+                "pages": [
+                  "GET /teams/{team_id}/roles",
+                  "POST /teams/{team_id}/roles",
+                  "DELETE /teams/{team_id}/roles/{assignment_id}"
+                ]
+              },
+              {
+                "group": "Invitations",
+                "pages": [
+                  "GET /teams/{team_id}/invitations",
+                  "POST /teams/{team_id}/invitations",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/resend",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/revoke",
+                  "POST /teams/{team_id}/invitations/{invitation_id}/delivery"
+                ]
+              }
+            ]
+          }
+        ],
+        "openapi": "https://api.superserve.ai/openapi.yaml"
       }
     ]
   },

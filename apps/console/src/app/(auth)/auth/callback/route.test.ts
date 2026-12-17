@@ -6,7 +6,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 let retrySearch = new URLSearchParams()
 const mockRetryOAuth = vi.fn()
@@ -70,6 +70,10 @@ let currentUser: {
     signup_enterprise_pricing_pending?: boolean
   }
   user_metadata: { full_name?: string }
+  identities?: {
+    provider: string
+    identity_data?: { email?: string; email_verified?: boolean }
+  }[]
 } | null = null
 
 let proofAvailable = true
@@ -84,8 +88,8 @@ let googleMembershipState:
   kind: "existing",
   membership: { teamId: "team-1", region: "use" },
 }
-let authExchangeError: { message: string } | null = null
-let authVerifyOtpError: { message: string } | null = null
+let authExchangeError: { message: string; code?: string } | null = null
+let authVerifyOtpError: { message: string; code?: string } | null = null
 
 const mockGetSignupPlanAction = vi.fn()
 const mockPrepareTeam = vi.fn()
@@ -310,6 +314,23 @@ vi.mock("@/lib/auth/signup-review-server", async (importOriginal) => ({
     mockUpdateSignupReview(...args),
 }))
 
+// Run `after()` work at once but never wait for it, as Next does once the
+// response is out. Tests can then assert the scheduled events directly.
+let deferAfterWork = false
+let afterRegistrationFails = false
+const afterQueue: Array<() => unknown> = []
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: (fn: () => unknown) => {
+    if (afterRegistrationFails) throw new Error("No request scope")
+    if (deferAfterWork) {
+      afterQueue.push(fn)
+      return
+    }
+    void fn()
+  },
+}))
+
 const mockTrackEvent = vi.fn()
 vi.mock("@/lib/posthog/actions", () => ({
   trackEvent: (...args: unknown[]) => mockTrackEvent(...args),
@@ -321,10 +342,12 @@ vi.mock("@/lib/posthog/events", () => ({
     SIGN_IN_FAILED: "sign_in_failed",
     SIGN_UP_COMPLETED: "sign_up_completed",
     SIGN_IN_COMPLETED: "sign_in_completed",
+    CALLBACK_FAILED: "auth_callback_failed",
   },
 }))
 
 const mockSignOut = vi.fn()
+const mockVerifyOtp = vi.fn()
 vi.mock("@/lib/supabase/server", () => ({
   createServerClient: async () => ({
     auth: {
@@ -335,17 +358,99 @@ vi.mock("@/lib/supabase/server", () => ({
           session: { access_token: "exchanged-token", user: currentUser },
         },
       }),
-      verifyOtp: async () => ({ error: authVerifyOtpError }),
+      verifyOtp: async (...args: unknown[]) => {
+        mockVerifyOtp(...args)
+        return { error: authVerifyOtpError }
+      },
       getUser: async () => ({ data: { user: currentUser } }),
     },
   }),
 }))
 
+// Heedeo is observe-only and off unless a test turns it on.
+const mockHeedeoEnabled = vi.fn(() => false)
+const mockTakeHeedeoCapture = vi.fn()
+const mockScheduleHeedeo = vi.fn()
+const mockScheduleHeedeoDiscarded = vi.fn()
+vi.mock("@/lib/heedeo/observe", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/heedeo/observe")>()),
+  isHeedeoObservationEnabled: () => mockHeedeoEnabled(),
+  takeHeedeoSignupCapture: (...args: unknown[]) =>
+    mockTakeHeedeoCapture(...args),
+  scheduleHeedeoSignupObservation: (...args: unknown[]) =>
+    mockScheduleHeedeo(...args),
+  scheduleHeedeoCaptureDiscarded: (...args: unknown[]) =>
+    mockScheduleHeedeoDiscarded(...args),
+}))
+
+import { SignupSetupBlockedError } from "@/lib/api/signup-setup-error"
 import { SignupRestrictedError } from "@/lib/auth/signup-restrictions"
 import { signSignupDeviceBinding } from "@/lib/fingerprint/binding-proof"
 import { STAFF_SESSION_COOKIE } from "@/lib/yc/staff-session"
 
-import { GET } from "./route"
+import { GET as handleGet, POST } from "./route"
+
+const CONFIRM_COOKIE = "__Host-ss_email_link"
+
+/** Reads the email-link cookie value the confirm step set, or null. */
+function confirmCookie(response: Response): string | null {
+  for (const header of response.headers.getSetCookie()) {
+    const [pair] = header.split(";")
+    const index = pair.indexOf("=")
+    if (pair.slice(0, index) === CONFIRM_COOKIE)
+      return decodeURIComponent(pair.slice(index + 1))
+  }
+  return null
+}
+
+function confirmCsrf(cookie: string): string {
+  return JSON.parse(Buffer.from(cookie, "base64url").toString("utf8")).csrf
+}
+
+function confirmPost(
+  cookie: string | null,
+  csrf: string | null,
+  headers: Record<string, string> = { "sec-fetch-site": "same-origin" },
+) {
+  const body = new URLSearchParams()
+  if (csrf !== null) body.set("csrf", csrf)
+  const request = new Request("https://console.superserve.ai/auth/callback/", {
+    method: "POST",
+    body,
+  })
+  // happy-dom drops browser-only headers passed to the constructor, but keeps
+  // headers set afterwards.
+  if (cookie) request.headers.set("cookie", `${CONFIRM_COOKIE}=${cookie}`)
+  for (const [name, value] of Object.entries(headers))
+    request.headers.set(name, value)
+  return request
+}
+
+/**
+ * Email token links stop at the confirm page. This helper presses Continue on
+ * that page, so the tests below cover what the token does once it is used.
+ */
+async function GET(request: Request) {
+  const url = new URL(request.url)
+  if (!url.searchParams.get("token_hash") || url.searchParams.has("code"))
+    return handleGet(request)
+  const interstitial = await handleGet(request)
+  expect(interstitial.status).toBe(303)
+  expect(interstitial.headers.get("location")).toBe(
+    "https://console.superserve.ai/auth/confirm/",
+  )
+  const cookie = confirmCookie(interstitial)!
+  expect(cookie).toBeTruthy()
+  return POST(confirmPost(cookie, confirmCsrf(cookie)))
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
 
 describe("auth callback", () => {
   it.each([
@@ -363,7 +468,7 @@ describe("auth callback", () => {
         invite,
       })
       const response = await GET(
-        new Request(`https://console.example.com/auth/callback?${params}`),
+        new Request(`https://console.superserve.ai/auth/callback?${params}`),
       )
       const location = new URL(response.headers.get("location")!)
       expect(location.pathname).toBe("/auth/reset-password")
@@ -374,6 +479,9 @@ describe("auth callback", () => {
   )
 
   beforeEach(() => {
+    deferAfterWork = false
+    afterRegistrationFails = false
+    afterQueue.length = 0
     vi.stubEnv("YC_STAFF_UI_ENABLED", "false")
     mockGetSignupPlanAction.mockReset().mockResolvedValue(undefined)
     mockPrepareTeam.mockReset().mockImplementation(async () => {
@@ -398,6 +506,7 @@ describe("auth callback", () => {
       cards: [],
     }))
     mockSignOut.mockReset().mockResolvedValue({ error: null })
+    mockVerifyOtp.mockReset()
     mockUpdateSignupReview.mockReset().mockResolvedValue(undefined)
     evidenceJar.clear()
     currentUser = {
@@ -502,6 +611,177 @@ describe("auth callback", () => {
     mockTrackEvent.mockReset()
   })
 
+  describe("post-response delivery", () => {
+    beforeEach(() => {
+      deferAfterWork = true
+    })
+
+    it.each(["google", "email"] as const)(
+      "finishes %s account setup before delivering slow notifications",
+      async (provider) => {
+        googleMembershipState = { kind: "first_time" }
+        currentUser!.app_metadata.provider = provider
+        mockPricingVersion.mockResolvedValue("v2")
+        const setup = deferred<string>()
+        const delivery = deferred<void>()
+        mockSignupEntryDestination.mockReturnValue(setup.promise)
+        mockNotifySlackOfNewUser.mockReturnValue(delivery.promise)
+        mockTrackEvent.mockReturnValue(delivery.promise)
+        mockSendWelcomeEmail.mockReturnValue(delivery.promise)
+        const query =
+          provider === "google"
+            ? "code=abc&signup_attempt_id=attempt-1"
+            : "token_hash=token&type=signup"
+        let response: Awaited<ReturnType<typeof GET>> | undefined
+        const callback = GET(
+          new Request(`https://console.superserve.ai/auth/callback?${query}`),
+        ).then((value) => {
+          response = value
+          return value
+        })
+
+        await waitFor(() =>
+          expect(mockSignupEntryDestination).toHaveBeenCalled(),
+        )
+        expect(response).toBeUndefined()
+        expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+        expect(mockTrackEvent).not.toHaveBeenCalled()
+        expect(mockSendWelcomeEmail).not.toHaveBeenCalled()
+
+        setup.resolve("/sandboxes")
+        const completed = await callback
+        expect(new URL(completed.headers.get("location")!).pathname).toBe(
+          "/sandboxes",
+        )
+        expect(mockEvaluateSignupRestriction).toHaveBeenCalled()
+        expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+        const responseTime = Date.now()
+
+        const work = afterQueue.splice(0).map((fn) => fn())
+        expect(mockNotifySlackOfNewUser).toHaveBeenCalledTimes(1)
+        expect(mockNotifySlackOfNewUser.mock.calls[0].slice(0, 5)).toEqual([
+          "user@example.com",
+          "Test User",
+          provider,
+          { kind: "unavailable" },
+          undefined,
+        ])
+        expect(
+          mockNotifySlackOfNewUser.mock.calls[0][6].getTime(),
+        ).toBeLessThanOrEqual(responseTime)
+        expect(mockTrackEvent).toHaveBeenCalledWith(
+          "sign_up_completed",
+          "u1",
+          expect.objectContaining({ provider, is_new_user: true }),
+          expect.any(Date),
+        )
+        expect(mockSendWelcomeEmail).toHaveBeenCalledTimes(1)
+        delivery.resolve()
+        await Promise.all(work)
+      },
+    )
+
+    it("keeps returning sign-in telemetry after the response without signup notifications", async () => {
+      const response = await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+      expect(new URL(response.headers.get("location")!).pathname).toBe(
+        "/sandboxes",
+      )
+      expect(mockTrackEvent).not.toHaveBeenCalled()
+      await Promise.all(afterQueue.splice(0).map((fn) => fn()))
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "sign_in_completed",
+        "u1",
+        expect.objectContaining({ is_new_user: false }),
+        expect.any(Date),
+      )
+      expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+      expect(mockSendWelcomeEmail).not.toHaveBeenCalled()
+    })
+
+    it("still blocks a Google signup without proof before delivering telemetry", async () => {
+      googleMembershipState = { kind: "first_time" }
+      proofAvailable = false
+      const response = await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_attempt_id=attempt-1",
+        ),
+      )
+      expect(response.headers.get("location")).toContain(
+        "/auth/signup?complete_google=1&reason=no_proof",
+      )
+      expect(mockMarkGoogleSignupRecovery).toHaveBeenCalledWith("no_proof")
+      expect(mockSignupEntryDestination).not.toHaveBeenCalled()
+      expect(mockTrackEvent).not.toHaveBeenCalled()
+      await Promise.all(afterQueue.splice(0).map((fn) => fn()))
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_google_signup_bypass_blocked",
+        "u1",
+        expect.objectContaining({ proof_failure: "no_proof" }),
+        expect.any(Date),
+      )
+      expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+    })
+
+    it("preserves Enterprise admission and signs out before sending its notification", async () => {
+      googleMembershipState = { kind: "first_time" }
+      mockStrictPlans.mockResolvedValue({ pricing_version: "v2", cards: [] })
+      const response = await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_offer=enterprise",
+        ),
+      )
+      expect(new URL(response.headers.get("location")!).pathname).toBe(
+        "/auth/pending",
+      )
+      expect(mockUpdateSignupReview).toHaveBeenCalled()
+      expect(mockSignOut).toHaveBeenCalled()
+      expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+      await Promise.all(afterQueue.splice(0).map((fn) => fn()))
+      expect(mockNotifySlackOfNewUser).toHaveBeenCalledWith(
+        "user@example.com",
+        "Test User",
+        "google",
+        { kind: "unavailable" },
+        undefined,
+        true,
+        expect.any(Date),
+      )
+    })
+
+    it("keeps the redirect and remaining deliveries when a delivery throws", async () => {
+      googleMembershipState = { kind: "first_time" }
+      mockNotifySlackOfNewUser.mockRejectedValue(new Error("webhook down"))
+      mockTrackEvent.mockRejectedValue(new Error("analytics down"))
+      const response = await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+      await expect(
+        Promise.all(afterQueue.splice(0).map((fn) => fn())),
+      ).resolves.toBeDefined()
+      expect(new URL(response.headers.get("location")!).pathname).toBe(
+        "/sandboxes",
+      )
+      expect(mockSendWelcomeEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps authentication working when post-response scheduling is unavailable", async () => {
+      afterRegistrationFails = true
+      googleMembershipState = { kind: "first_time" }
+      const response = await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+      expect(new URL(response.headers.get("location")!).pathname).toBe(
+        "/sandboxes",
+      )
+      expect(mockHasValidLegacyGoogleSignupProof).toHaveBeenCalled()
+      expect(mockNotifySlackOfNewUser).not.toHaveBeenCalled()
+      expect(mockTrackEvent).not.toHaveBeenCalled()
+      expect(mockSendWelcomeEmail).not.toHaveBeenCalled()
+    })
+  })
+
   it.each(["first_time", "indeterminate"] as const)(
     "returns verified staff proof without customer onboarding when membership is %s",
     async (kind) => {
@@ -578,6 +858,8 @@ describe("auth callback", () => {
       "email",
       { kind: "blocked" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
   })
 
@@ -600,6 +882,19 @@ describe("auth callback", () => {
         kind: "unavailable",
       },
       undefined,
+      undefined,
+      expect.any(Date),
+    )
+    expect(mockTrackEvent).toHaveBeenCalledWith(
+      "auth_callback_failed",
+      expect.any(String),
+      {
+        method: "token_hash",
+        type: "signup",
+        error_code: null,
+        reason: "signup_blocked",
+        $process_person_profile: false,
+      },
     )
   })
 
@@ -641,11 +936,28 @@ describe("auth callback", () => {
     })
   })
 
-  it.each(["token_hash=token&type=magiclink", "code=abc&type=signup"])(
-    "keeps the generic error for a failed %s callback",
-    async (auth) => {
-      authVerifyOtpError = { message: "Email link is invalid or has expired" }
-      authExchangeError = { message: "invalid flow state" }
+  it.each([
+    [
+      "token_hash=token&type=magiclink",
+      "otp_failed",
+      { method: "token_hash", type: "magiclink", error_code: "otp_expired" },
+    ],
+    [
+      "code=abc&type=signup",
+      "exchange_failed",
+      { method: "code", type: "signup", error_code: "flow_state_not_found" },
+    ],
+  ])(
+    "keeps the generic error for a failed %s callback and records why",
+    async (auth, reason, props) => {
+      authVerifyOtpError = {
+        message: "Email link is invalid or has expired",
+        code: "otp_expired",
+      }
+      authExchangeError = {
+        message: "invalid flow state",
+        code: "flow_state_not_found",
+      }
 
       const response = await GET(
         new Request(`https://console.superserve.ai/auth/callback?${auth}`),
@@ -653,10 +965,126 @@ describe("auth callback", () => {
 
       const destination = new URL(response.headers.get("location")!)
       expect(destination.pathname + destination.search).toBe(
-        "/auth/auth-code-error",
+        `/auth/auth-code-error?reason=${reason}`,
+      )
+      const failures = mockTrackEvent.mock.calls.filter(
+        ([event]) => event === "auth_callback_failed",
+      )
+      expect(failures).toHaveLength(1)
+      expect(failures[0][1]).toEqual(expect.any(String))
+      expect(failures[0][2]).toEqual({
+        ...props,
+        reason,
+        $process_person_profile: false,
+      })
+      expect(JSON.stringify(failures[0])).not.toMatch(/abc|token\b|@/)
+    },
+  )
+
+  it.each([
+    ["", "missing_code", { method: "none", type: null, error_code: null }],
+    [
+      "?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid",
+      "provider_error",
+      { method: "none", type: null, error_code: "otp_expired" },
+    ],
+    [
+      "?error=access_denied&error_description=User+cancelled",
+      "provider_error",
+      { method: "none", type: null, error_code: "access_denied" },
+    ],
+    [
+      "?error_code=Bad%20Code%20with%20spaces",
+      "provider_error",
+      { method: "none", type: null, error_code: null },
+    ],
+  ])(
+    "records a callback without a credential (%s) as %s",
+    async (query, reason, props) => {
+      const response = await GET(
+        new Request(`https://console.superserve.ai/auth/callback${query}`),
+      )
+
+      const destination = new URL(response.headers.get("location")!)
+      expect(destination.pathname).toBe("/auth/auth-code-error")
+      expect(destination.searchParams.get("reason")).toBe(reason)
+      expect(mockTrackEvent).toHaveBeenCalledTimes(1)
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        expect.any(String),
+        { ...props, reason, $process_person_profile: false },
       )
     },
   )
+
+  it("keeps the redirect when the failure event cannot be sent", async () => {
+    authExchangeError = { message: "invalid flow state" }
+    mockTrackEvent.mockRejectedValueOnce(new Error("posthog down"))
+
+    const response = await GET(
+      new Request("https://console.superserve.ai/auth/callback?code=abc"),
+    )
+
+    expect(new URL(response.headers.get("location")!).search).toBe(
+      "?reason=exchange_failed",
+    )
+  })
+
+  // A token link redirects after the confirm page's POST, so it answers 303.
+  it.each([
+    ["missing_code", "https://console.superserve.ai/auth/callback", 307],
+    [
+      "signup_link_failed",
+      "https://console.superserve.ai/auth/callback?token_hash=used&type=signup",
+      303,
+    ],
+  ])(
+    "returns the %s redirect while PostHog never answers",
+    async (reason, url, status) => {
+      authVerifyOtpError = { message: "expired", code: "otp_expired" }
+      mockTrackEvent.mockImplementation(() => new Promise(() => {}))
+
+      const outcome = await Promise.race([
+        GET(new Request(url)).then((response) => response.status),
+        new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
+      ])
+
+      expect(outcome).toBe(status)
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        expect.any(String),
+        expect.objectContaining({ reason }),
+      )
+    },
+  )
+
+  it("records one failure, not a sign-up, for a used signup confirmation link", async () => {
+    currentUser!.app_metadata = { provider: "email" }
+    currentUser!.created_at = new Date(Date.now() - 3600000).toISOString()
+    authVerifyOtpError = {
+      message: "Email link is invalid or has expired",
+      code: "otp_expired",
+    }
+
+    const response = await GET(
+      new Request(
+        "https://console.superserve.ai/auth/callback?token_hash=used&type=signup",
+      ),
+    )
+
+    expect(new URL(response.headers.get("location")!).pathname).toBe(
+      "/auth/signup",
+    )
+    expect(mockTrackEvent.mock.calls.map(([event]) => event)).toEqual([
+      "auth_callback_failed",
+    ])
+    expect(mockTrackEvent.mock.calls[0][2]).toMatchObject({
+      method: "token_hash",
+      type: "signup",
+      error_code: "otp_expired",
+      reason: "signup_link_failed",
+    })
+  })
 
   it("uses unavailable for a pre-identity Google trigger rejection", async () => {
     authExchangeError = { message: "DATABASE ERROR SAVING NEW USER" }
@@ -677,6 +1105,8 @@ describe("auth callback", () => {
         kind: "unavailable",
       },
       undefined,
+      undefined,
+      expect.any(Date),
     )
   })
 
@@ -892,11 +1322,16 @@ describe("auth callback", () => {
     expect(response.headers.get("location")).toContain(
       "/auth/auth-code-error?reason=membership_lookup_degraded",
     )
-    expect(mockTrackEvent).toHaveBeenCalledWith("sign_in_failed", "u1", {
-      provider: "google",
-      email: "user@example.com",
-      reason: "membership_lookup_degraded",
-    })
+    expect(mockTrackEvent).toHaveBeenCalledWith(
+      "sign_in_failed",
+      "u1",
+      {
+        provider: "google",
+        email: "user@example.com",
+        reason: "membership_lookup_degraded",
+      },
+      expect.any(Date),
+    )
   })
 
   it.each([
@@ -928,9 +1363,355 @@ describe("auth callback", () => {
         "google",
         { kind: "unavailable" },
         expected,
+        undefined,
+        expect.any(Date),
       )
     },
   )
+
+  describe("sign-up versus sign-in event", () => {
+    const completion = () =>
+      mockTrackEvent.mock.calls
+        .filter(
+          ([event]) =>
+            event === "sign_up_completed" || event === "sign_in_completed",
+        )
+        .map(([event, userId, properties, occurredAt]) => {
+          expect(occurredAt).toBeInstanceOf(Date)
+          return [event, userId, properties]
+        })
+
+    it.each([
+      ["30 seconds", 30_000],
+      ["one hour", 3_600_000],
+      ["three days", 3 * 86_400_000],
+    ])(
+      "counts an email confirmation %s after signup as a sign-up",
+      async (_label, age) => {
+        currentUser!.app_metadata = { provider: "email" }
+        currentUser!.created_at = new Date(Date.now() - age).toISOString()
+
+        await GET(
+          new Request(
+            "https://console.superserve.ai/auth/callback?token_hash=token&type=signup&offer=pro_monthly",
+          ),
+        )
+
+        expect(completion()).toEqual([
+          [
+            "sign_up_completed",
+            "u1",
+            {
+              provider: "email",
+              email: "user@example.com",
+              is_new_user: true,
+              requested_offer: "pro_monthly",
+            },
+          ],
+        ])
+      },
+    )
+
+    it("still counts a quick email confirmation as a sign-up", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+
+      await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?token_hash=token&type=signup",
+        ),
+      )
+
+      expect(completion()).toEqual([
+        [
+          "sign_up_completed",
+          "u1",
+          { provider: "email", email: "user@example.com", is_new_user: true },
+        ],
+      ])
+    })
+
+    it.each(["magiclink", "email"])(
+      "counts a later %s sign-in of an existing email account as a sign-in",
+      async (type) => {
+        currentUser!.app_metadata = { provider: "email" }
+        currentUser!.created_at = new Date(Date.now() - 3_600_000).toISOString()
+
+        await GET(
+          new Request(
+            `https://console.superserve.ai/auth/callback?token_hash=token&type=${type}&offer=pro_monthly`,
+          ),
+        )
+
+        expect(completion()).toEqual([
+          [
+            "sign_in_completed",
+            "u1",
+            {
+              provider: "email",
+              email: "user@example.com",
+              is_new_user: false,
+            },
+          ],
+        ])
+      },
+    )
+
+    it("counts an invite acceptance as a sign-in", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+
+      await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?token_hash=token&type=invite",
+        ),
+      )
+
+      expect(completion()).toEqual([
+        [
+          "sign_in_completed",
+          "u1",
+          { provider: "email", email: "user@example.com", is_new_user: false },
+        ],
+      ])
+    })
+
+    it("counts an existing Google account as a sign-in even when just created", async () => {
+      googleMembershipState = {
+        kind: "existing",
+        membership: { teamId: "team-1", region: "use" },
+      }
+
+      await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+
+      expect(completion()).toEqual([
+        [
+          "sign_in_completed",
+          "u1",
+          { provider: "google", email: "user@example.com", is_new_user: false },
+        ],
+      ])
+    })
+  })
+
+  describe("auth_callback_failed after sign-in", () => {
+    const failures = () =>
+      mockTrackEvent.mock.calls.filter(
+        ([event]) => event === "auth_callback_failed",
+      )
+    const target = (response: Response) => {
+      const location = new URL(response.headers.get("location")!)
+      return location.pathname + location.search
+    }
+    const emailSignup = (query = "") =>
+      GET(
+        new Request(
+          `https://console.superserve.ai/auth/callback?token_hash=official&type=signup${query}`,
+        ),
+      )
+    const emailProps = {
+      method: "token_hash",
+      type: "signup",
+      error_code: null,
+    }
+    const googleProps = { method: "code", type: null, error_code: null }
+
+    it("records signup_blocked when the restriction check rejects the account", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+      mockEvaluateSignupRestriction.mockRejectedValue(
+        new SignupRestrictedError(),
+      )
+
+      const response = await emailSignup()
+
+      expect(target(response)).toBe(
+        "/auth/auth-code-error?reason=signup_blocked",
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...emailProps, reason: "signup_blocked" },
+        ],
+      ])
+    })
+
+    it("records pricing_unavailable when Enterprise pricing cannot be read", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+      mockStrictPlans.mockRejectedValue(new Error("catalog down"))
+
+      const response = await emailSignup("&signup_offer=enterprise")
+
+      expect(target(response)).toBe(
+        "/auth/auth-code-error?reason=pricing_unavailable&signup_offer=enterprise",
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...emailProps, reason: "pricing_unavailable" },
+        ],
+      ])
+    })
+
+    it("records membership_lookup_degraded when the Google directory read is degraded", async () => {
+      googleMembershipState = {
+        kind: "indeterminate",
+        degradedRegions: ["usw"],
+      }
+
+      const response = await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+
+      expect(target(response)).toBe(
+        "/auth/auth-code-error?reason=membership_lookup_degraded",
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...googleProps, reason: "membership_lookup_degraded" },
+        ],
+      ])
+    })
+
+    it("records membership_lookup_degraded when a Google invitee returns to signup", async () => {
+      googleMembershipState = {
+        kind: "indeterminate",
+        degradedRegions: ["use"],
+      }
+      const invite = `/invite/ssinv_use_${"A".repeat(43)}`
+      const url = new URL(
+        "https://console.superserve.ai/auth/callback?code=abc",
+      )
+      url.searchParams.set("next", invite)
+
+      const response = await GET(new Request(url))
+
+      expect(target(response)).toBe(
+        `/auth/signup?${new URLSearchParams({ complete_google: "1", next: invite })}`,
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...googleProps, reason: "membership_lookup_degraded" },
+        ],
+      ])
+    })
+
+    it("records account_setup when a paid email signup cannot read its directory", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+      mockListTeamMembershipsForUserDetailed.mockRejectedValueOnce(
+        new Error("Directory unavailable"),
+      )
+
+      const response = await emailSignup("&signup_offer=pro_monthly")
+
+      expect(target(response)).toBe(
+        `/auth/auth-code-error?${new URLSearchParams({ reason: "account_setup", account: "u1", next: "/billing/pro/" })}`,
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...emailProps, reason: "account_setup" },
+        ],
+      ])
+    })
+
+    it("records account_setup when first-team preparation fails", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+      mockGetSignupPlanAction.mockRejectedValueOnce(new Error("Response lost"))
+
+      const response = await emailSignup(
+        "&signup_offer=starter&next=%2Fbilling-usage%2Fbuy-credit%2F",
+      )
+
+      expect(target(response)).toBe(
+        `/auth/auth-code-error?${new URLSearchParams({ reason: "account_setup", account: "u1", next: "/billing-usage/buy-credit/" })}`,
+      )
+      expect(failures()).toEqual([
+        [
+          "auth_callback_failed",
+          "u1",
+          { ...emailProps, reason: "account_setup" },
+        ],
+      ])
+    })
+
+    it.each([
+      "account_changed",
+      "impersonation",
+      "team_changed",
+      "team_conflict",
+    ] as const)(
+      "records %s when first-team setup is refused",
+      async (reason) => {
+        currentUser!.app_metadata = { provider: "email" }
+        mockGetSignupPlanAction.mockRejectedValueOnce(
+          new SignupSetupBlockedError(reason),
+        )
+
+        const response = await emailSignup(
+          "&signup_offer=starter&next=%2Fbilling-usage%2Fbuy-credit%2F",
+        )
+
+        expect(target(response)).toBe(
+          `/auth/auth-code-error?${new URLSearchParams({ reason, account: "u1", next: "/billing-usage/buy-credit/" })}`,
+        )
+        expect(failures()).toEqual([
+          ["auth_callback_failed", "u1", { ...emailProps, reason }],
+        ])
+      },
+    )
+
+    it.each([
+      "started_from_signin",
+      "no_proof",
+      "expired",
+      "attempt_mismatch",
+      "invalid_proof",
+    ] as const)(
+      "records the Google proof failure %s as the reason in the URL",
+      async (proofFailure) => {
+        googleMembershipState = { kind: "first_time" }
+        proofAvailable = false
+        mockGoogleSignupProofFailure.mockResolvedValue(proofFailure)
+
+        const response = await GET(
+          new Request("https://console.superserve.ai/auth/callback?code=abc"),
+        )
+
+        expect(target(response)).toBe(
+          `/auth/signup?complete_google=1&reason=${proofFailure}`,
+        )
+        expect(failures()).toEqual([
+          [
+            "auth_callback_failed",
+            "u1",
+            { ...googleProps, reason: proofFailure },
+          ],
+        ])
+      },
+    )
+
+    it("returns a post-sign-in failure redirect while PostHog never answers", async () => {
+      currentUser!.app_metadata = { provider: "email" }
+      mockEvaluateSignupRestriction.mockRejectedValue(
+        new SignupRestrictedError(),
+      )
+      mockTrackEvent.mockImplementation(() => new Promise(() => {}))
+
+      const outcome = await Promise.race([
+        emailSignup().then((response) => target(response)),
+        new Promise((resolve) => setTimeout(() => resolve("pending"), 200)),
+      ])
+
+      expect(outcome).toBe("/auth/auth-code-error?reason=signup_blocked")
+    })
+  })
 
   it("preserves an email signup offer after a delayed confirmation", async () => {
     currentUser!.app_metadata = { provider: "email" }
@@ -1253,6 +2034,8 @@ describe("auth callback", () => {
         "google",
         { kind: "unavailable" },
         undefined,
+        undefined,
+        expect.any(Date),
       )
     })
 
@@ -1285,6 +2068,7 @@ describe("auth callback", () => {
             reason: "missing_or_invalid_proof",
             proof_failure: failure,
           }),
+          expect.any(Date),
         )
       }
     })
@@ -1316,8 +2100,23 @@ describe("auth callback", () => {
       )
       expect(mockSignOut).toHaveBeenCalled()
       expect(mockSendWelcomeEmail).not.toHaveBeenCalled()
-      expect(new URL(response.headers.get("location")!).pathname).toBe(
-        "/auth/auth-code-error",
+      const failure = new URL(response.headers.get("location")!)
+      expect(failure.pathname).toBe("/auth/auth-code-error")
+      expect(failure.searchParams.get("reason")).toBe("enterprise_hold_failed")
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        "u1",
+        {
+          method: "code",
+          type: null,
+          error_code: null,
+          reason: "enterprise_hold_failed",
+        },
+      )
+      expect(mockTrackEvent).not.toHaveBeenCalledWith(
+        "sign_up_completed",
+        expect.anything(),
+        expect.anything(),
       )
     })
 
@@ -1633,6 +2432,7 @@ describe("auth callback", () => {
         { kind: "unavailable" },
         undefined,
         true,
+        expect.any(Date),
       )
       expect(new URL(response.headers.get("location")!).pathname).toBe(
         "/auth/pending",
@@ -2033,7 +2833,7 @@ describe("auth callback", () => {
       const plain = new URL(
         (await GET(new Request(url))).headers.get("location")!,
       )
-      expect(plain.search).toBe("")
+      expect(plain.search).toBe("?reason=otp_failed")
     })
 
     it.each(["https://evil.test", "//evil.test", "/billing/pro?approved=true"])(
@@ -2234,17 +3034,24 @@ describe("auth callback", () => {
       "google",
       { kind: "unavailable" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
     expect(mockSendWelcomeEmail).toHaveBeenCalledWith(
       "user@example.com",
       "Test User",
     )
     expect(mockConsumeGoogleSignupProof).not.toHaveBeenCalled()
-    expect(mockTrackEvent).toHaveBeenCalledWith("sign_up_completed", "u1", {
-      provider: "google",
-      email: "user@example.com",
-      is_new_user: true,
-    })
+    expect(mockTrackEvent).toHaveBeenCalledWith(
+      "sign_up_completed",
+      "u1",
+      {
+        provider: "google",
+        email: "user@example.com",
+        is_new_user: true,
+      },
+      expect.any(Date),
+    )
   })
 
   it.each([
@@ -2373,6 +3180,8 @@ describe("auth callback", () => {
         "google",
         expected,
         undefined,
+        undefined,
+        expect.any(Date),
       )
       expect(mockReadGooglePromotionEvidence).toHaveBeenCalledWith(
         "attempt-1",
@@ -2390,6 +3199,166 @@ describe("auth callback", () => {
       ).toBeLessThan(mockNotifySlackOfNewUser.mock.invocationCallOrder[0])
     },
   )
+
+  describe("Heedeo observation", () => {
+    const capture = { status: "ok", token: "ct1.t", latencyMs: 5 }
+    beforeEach(() => {
+      mockHeedeoEnabled.mockReset().mockReturnValue(true)
+      mockTakeHeedeoCapture.mockReset().mockResolvedValue(capture)
+      mockScheduleHeedeo.mockReset()
+      mockScheduleHeedeoDiscarded.mockReset()
+    })
+
+    // The observation is read after the response, as `after()` would.
+    const scheduled = () => {
+      expect(mockScheduleHeedeo).toHaveBeenCalledTimes(1)
+      expect(mockScheduleHeedeoDiscarded).not.toHaveBeenCalled()
+      const observation = mockScheduleHeedeo.mock.calls[0]![0]
+      return typeof observation === "function" ? observation() : observation
+    }
+
+    it("sends a first-time Google account as a sign-up", async () => {
+      process.env.VERCEL = "1"
+      onTestFinished(() => {
+        delete process.env.VERCEL
+      })
+      googleMembershipState = { kind: "first_time" }
+      mockHasValidGoogleSignupProof.mockResolvedValue(true)
+      currentUser!.identities = [
+        {
+          provider: "google",
+          identity_data: { email: "User@example.com", email_verified: true },
+        },
+      ]
+
+      const response = await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_attempt_id=attempt-1",
+          {
+            headers: {
+              "user-agent": "UA",
+              "x-real-ip": "203.0.113.7",
+              cookie: "sb-access-token=secret",
+            },
+          },
+        ),
+      )
+
+      expect(response.headers.get("location")).toContain("/sandboxes")
+      expect(mockTakeHeedeoCapture).toHaveBeenCalledTimes(1)
+      expect(scheduled()).toEqual({
+        signupAttemptId: "attempt-1",
+        signupMethod: "google",
+        email: "user@example.com",
+        userId: "u1",
+        status: "succeeded",
+        capture,
+        request: {
+          clientIp: "203.0.113.7",
+          headers: expect.objectContaining({
+            "user-agent": "UA",
+            ":method": "GET",
+            ":path": "/auth/callback/",
+          }),
+        },
+        oauthEmailVerified: true,
+      })
+      expect(scheduled().request.headers).not.toHaveProperty("cookie")
+    })
+
+    it("sends no Google email evidence without a Google identity for the address", async () => {
+      currentUser!.user_metadata = {
+        full_name: "Test User",
+        email_verified: true,
+      } as { full_name?: string }
+      currentUser!.identities = [
+        {
+          provider: "google",
+          identity_data: { email: "other@example.com", email_verified: true },
+        },
+      ]
+      await firstTimeGoogle()
+      expect(scheduled()).not.toHaveProperty("oauthEmailVerified")
+    })
+
+    const firstTimeGoogle = async () => {
+      googleMembershipState = { kind: "first_time" }
+      mockHasValidGoogleSignupProof.mockResolvedValue(true)
+      return GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_attempt_id=attempt-1",
+        ),
+      )
+    }
+
+    it("sends a sign-up that the restriction check refuses as failed", async () => {
+      mockEvaluateSignupRestriction.mockRejectedValue(
+        new SignupRestrictedError(),
+      )
+
+      const response = await firstTimeGoogle()
+
+      expect(response.headers.get("location")).toContain(
+        "reason=signup_blocked",
+      )
+      expect(scheduled()).toMatchObject({ status: "failed" })
+    })
+
+    it("drops the capture of an older account that comes back before its team exists", async () => {
+      mockReadGooglePromotionEvidence.mockResolvedValue({
+        originalSignup: false,
+        attemptId: "attempt-1",
+        routineMissing: false,
+      })
+
+      await firstTimeGoogle()
+
+      expect(mockTakeHeedeoCapture).toHaveBeenCalledTimes(1)
+      expect(mockScheduleHeedeo).not.toHaveBeenCalled()
+    })
+
+    it("drops a returning Google account's capture without sending it", async () => {
+      const response = await GET(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+
+      expect(response.headers.get("location")).toContain("/sandboxes")
+      expect(mockTakeHeedeoCapture).toHaveBeenCalledTimes(1)
+      expect(mockScheduleHeedeo).not.toHaveBeenCalled()
+      // Its identify call was still made, so it is counted.
+      expect(mockScheduleHeedeoDiscarded).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ capture }),
+      )
+    })
+
+    it("sends nothing for a Google account that has no sign-up proof", async () => {
+      googleMembershipState = { kind: "first_time" }
+      mockHasValidGoogleSignupProof.mockResolvedValue(false)
+
+      await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_attempt_id=attempt-1",
+        ),
+      )
+
+      expect(mockScheduleHeedeo).not.toHaveBeenCalled()
+    })
+
+    it("does not touch the capture when off", async () => {
+      mockHeedeoEnabled.mockReturnValue(false)
+      googleMembershipState = { kind: "first_time" }
+      mockHasValidGoogleSignupProof.mockResolvedValue(true)
+
+      await GET(
+        new Request(
+          "https://console.superserve.ai/auth/callback?code=abc&signup_attempt_id=attempt-1",
+        ),
+      )
+
+      expect(mockTakeHeedeoCapture).not.toHaveBeenCalled()
+      expect(mockScheduleHeedeo).not.toHaveBeenCalled()
+    })
+  })
 
   it("uses unavailable when Google publication has no authoritative snapshot", async () => {
     googleMembershipState = { kind: "first_time" }
@@ -2414,6 +3383,8 @@ describe("auth callback", () => {
       "google",
       { kind: "unavailable" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
     expect(mockReadGooglePromotionEvidence).toHaveBeenCalledWith(
       "attempt-1",
@@ -2457,6 +3428,8 @@ describe("auth callback", () => {
       "google",
       { kind: "unavailable" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
     expect(
       mockPublishOriginalSignupEvidence.mock.invocationCallOrder[0],
@@ -2549,6 +3522,8 @@ describe("auth callback", () => {
           "email",
           expected,
           undefined,
+          undefined,
+          expect.any(Date),
         )
         expect(
           mockPublishOriginalSignupEvidence.mock.invocationCallOrder[0],
@@ -2593,6 +3568,8 @@ describe("auth callback", () => {
         "email",
         { kind: "unavailable" },
         undefined,
+        undefined,
+        expect.any(Date),
       )
     } finally {
       if (previousSecret === undefined)
@@ -2627,6 +3604,8 @@ describe("auth callback", () => {
       "google",
       { kind: "unavailable" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
     expect(mockSendWelcomeEmail).toHaveBeenCalledWith(
       "user@example.com",
@@ -2650,6 +3629,8 @@ describe("auth callback", () => {
       "email",
       { kind: "unavailable" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
   })
 
@@ -2735,6 +3716,7 @@ describe("auth callback", () => {
         signup_method: "google",
         observed_at: expect.any(String),
       },
+      expect.any(Date),
     )
   })
 
@@ -2860,6 +3842,8 @@ describe("auth callback", () => {
       "google",
       { kind: "blocked" },
       undefined,
+      undefined,
+      expect.any(Date),
     )
   })
 
@@ -3029,12 +4013,17 @@ describe("auth callback", () => {
       const location = new URL(response.headers.get("location")!)
       expect(location.pathname).not.toBe("/auth/reset-password")
       expect(location.pathname).toBe("/sandboxes")
-      expect(mockTrackEvent).toHaveBeenCalledWith("sign_in_completed", "u1", {
-        provider: "email",
-        email: "user@example.com",
-        is_new_user: false,
-        sign_in_recovery: "email_link",
-      })
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "sign_in_completed",
+        "u1",
+        {
+          provider: "email",
+          email: "user@example.com",
+          is_new_user: false,
+          sign_in_recovery: "email_link",
+        },
+        expect.any(Date),
+      )
     })
 
     it("carries the Google recovery flag to the sign-in event", async () => {
@@ -3051,6 +4040,7 @@ describe("auth callback", () => {
           provider: "google",
           sign_in_recovery: "google",
         }),
+        expect.any(Date),
       )
     })
 
@@ -3065,6 +4055,279 @@ describe("auth callback", () => {
         ([event]) => event === "sign_in_completed",
       )
       expect(completed?.[2]).not.toHaveProperty("sign_in_recovery")
+    })
+  })
+  describe("email link confirm step", () => {
+    const link =
+      "https://console.superserve.ai/auth/callback?token_hash=hashed&type=magiclink&next=%2Fsandboxes"
+
+    async function openLink() {
+      const response = await handleGet(new Request(link))
+      return { response, cookie: confirmCookie(response)! }
+    }
+
+    it("does not use the token on GET and saves the link in a host-only cookie", async () => {
+      const { response, cookie } = await openLink()
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.status).toBe(303)
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/",
+      )
+      // The token stays out of the page URL.
+      expect(response.headers.get("location")).not.toContain("hashed")
+      const header = response.headers
+        .getSetCookie()
+        .find((value) => value.startsWith(`${CONFIRM_COOKIE}=`))!
+      expect(header).toMatch(/HttpOnly/i)
+      expect(header).toMatch(/Secure/i)
+      expect(header).toMatch(/SameSite=lax/i)
+      expect(header).toMatch(/Path=\//i)
+      expect(header).toMatch(/Max-Age=900/i)
+      expect(header).not.toMatch(/Domain=/i)
+      const saved = JSON.parse(
+        Buffer.from(cookie, "base64url").toString("utf8"),
+      )
+      expect(new URLSearchParams(saved.query).get("token_hash")).toBe("hashed")
+      expect(saved.csrf.length).toBeGreaterThanOrEqual(32)
+    })
+
+    it("does not let an empty code parameter skip the confirm step", async () => {
+      const response = await handleGet(new Request(`${link}&code=`))
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/",
+      )
+      const saved = JSON.parse(
+        Buffer.from(confirmCookie(response)!, "base64url").toString("utf8"),
+      )
+      expect(new URLSearchParams(saved.query).has("code")).toBe(false)
+
+      const cookie = confirmCookie(response)!
+      await POST(confirmPost(cookie, confirmCsrf(cookie)))
+      expect(mockVerifyOtp).toHaveBeenCalledWith({
+        token_hash: "hashed",
+        type: "magiclink",
+      })
+    })
+
+    it("keeps the OAuth code flow on GET", async () => {
+      const response = await handleGet(
+        new Request("https://console.superserve.ai/auth/callback?code=abc"),
+      )
+      expect(confirmCookie(response)).toBeNull()
+      expect(response.headers.get("location")).not.toContain("/auth/confirm")
+    })
+
+    it("uses the token once the confirm page posts back and clears the cookie", async () => {
+      const { cookie } = await openLink()
+
+      const response = await POST(confirmPost(cookie, confirmCsrf(cookie)))
+
+      expect(mockVerifyOtp).toHaveBeenCalledWith({
+        token_hash: "hashed",
+        type: "magiclink",
+      })
+      expect(response.status).toBe(303)
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/sandboxes",
+      )
+      const cleared = response.headers
+        .getSetCookie()
+        .find((value) => value.startsWith(`${CONFIRM_COOKIE}=`))!
+      expect(cleared).toMatch(/Max-Age=0/i)
+    })
+
+    it.each([
+      ["a wrong CSRF value", (csrf: string) => `${csrf}x`],
+      ["no CSRF value", () => null],
+    ])("refuses a post with %s", async (_label, csrfFor) => {
+      const { cookie } = await openLink()
+
+      const response = await POST(
+        confirmPost(cookie, csrfFor(confirmCsrf(cookie))),
+      )
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.status).toBe(303)
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/?retry=1",
+      )
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        expect.any(String),
+        expect.objectContaining({
+          reason: "email_link_rejected",
+          method: "token_hash",
+          type: "magiclink",
+        }),
+      )
+    })
+
+    it.each<Record<string, string>>([
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+      { origin: "https://evil.example.com" },
+      { origin: "https://other.superserve.ai" },
+      {},
+    ])("refuses a post that is not from this site: %o", async (headers) => {
+      const { cookie } = await openLink()
+
+      const response = await POST(
+        confirmPost(cookie, confirmCsrf(cookie), headers),
+      )
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/?retry=1",
+      )
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        expect.any(String),
+        expect.objectContaining({
+          reason: "email_link_rejected",
+          method: "token_hash",
+          type: "magiclink",
+        }),
+      )
+    })
+
+    it("does not read the body of a post that is not from this site", async () => {
+      const { cookie } = await openLink()
+      const request = confirmPost(cookie, confirmCsrf(cookie), {
+        "sec-fetch-site": "cross-site",
+      })
+      const formData = vi.spyOn(request, "formData")
+
+      await POST(request)
+
+      expect(formData).not.toHaveBeenCalled()
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+    })
+
+    it("refuses a post that is not a URL-encoded form", async () => {
+      const { cookie } = await openLink()
+      const body = new FormData()
+      body.set("csrf", confirmCsrf(cookie))
+      const request = new Request(
+        "https://console.superserve.ai/auth/callback/",
+        {
+          method: "POST",
+          body,
+        },
+      )
+      request.headers.set("cookie", `${CONFIRM_COOKIE}=${cookie}`)
+      request.headers.set("sec-fetch-site", "same-origin")
+
+      const response = await POST(request)
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/?retry=1",
+      )
+    })
+
+    it("accepts a same-origin post from a browser that sends only Origin", async () => {
+      const { cookie } = await openLink()
+
+      await POST(
+        confirmPost(cookie, confirmCsrf(cookie), {
+          origin: "https://console.superserve.ai",
+        }),
+      )
+
+      expect(mockVerifyOtp).toHaveBeenCalledTimes(1)
+    })
+
+    it("asks for the email link again when the saved link is gone", async () => {
+      const response = await POST(confirmPost(null, "anything"))
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/",
+      )
+      expect(mockTrackEvent).toHaveBeenCalledWith(
+        "auth_callback_failed",
+        expect.any(String),
+        expect.objectContaining({
+          reason: "email_link_expired",
+          method: "token_hash",
+          type: null,
+        }),
+      )
+    })
+
+    it("refuses a saved link that holds an OAuth code", async () => {
+      const forged = Buffer.from(
+        JSON.stringify({
+          csrf: "c".repeat(43),
+          query: "token_hash=hashed&type=magiclink&code=abc",
+        }),
+      ).toString("base64url")
+
+      const response = await POST(confirmPost(forged, "c".repeat(43)))
+
+      expect(mockVerifyOtp).not.toHaveBeenCalled()
+      expect(response.headers.get("location")).toBe(
+        "https://console.superserve.ai/auth/confirm/",
+      )
+    })
+  })
+
+  describe("next allowlist", () => {
+    async function signInWithNext(next: string) {
+      const callback = new URL("https://console.superserve.ai/auth/callback")
+      callback.searchParams.set("code", "abc")
+      callback.searchParams.set("next", next)
+      const response = await GET(new Request(callback))
+      return response.headers.get("location")
+    }
+
+    it.each([
+      "https://evil.superserve.ai/steal",
+      "https://docs.superserve.ai/",
+      "https://superserve.ai/",
+      "https://user:pass@console.superserve.ai/device",
+      "http://console.superserve.ai/device",
+      "https://evil.example.com/",
+      "//evil.example.com/",
+      "/\\evil.example.com/",
+      "/\t/evil.example.com/",
+    ])("does not leave the console for next=%s", async (next) => {
+      const location = await signInWithNext(next)
+      expect(new URL(location!).origin).toBe("https://console.superserve.ai")
+      expect(location).toBe("https://console.superserve.ai/sandboxes")
+    })
+
+    it.each([
+      "https://console.superserve.ai//evil.example.com/",
+      "https://console.superserve.ai/\\evil.example.com/",
+    ])(
+      "does not turn a console URL into another host for a signed-out visitor: %s",
+      async (next) => {
+        currentUser = null
+        const callback = new URL("https://console.superserve.ai/auth/callback")
+        callback.searchParams.set("code", "abc")
+        callback.searchParams.set("next", next)
+
+        const response = await GET(new Request(callback))
+
+        expect(response.headers.get("location")).toBe(
+          "https://console.superserve.ai/",
+        )
+      },
+    )
+
+    it("turns a console URL into a path and keeps the path allowlist", async () => {
+      expect(
+        await signInWithNext(
+          "https://console.superserve.ai/device?code=BCDF-GHJK",
+        ),
+      ).toBe("https://console.superserve.ai/device?code=BCDF-GHJK")
+      expect(
+        await signInWithNext("https://console.superserve.ai/admin/teams"),
+      ).toBe("https://console.superserve.ai/sandboxes")
     })
   })
 })

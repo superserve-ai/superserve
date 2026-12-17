@@ -1,6 +1,6 @@
 import type { Session, User } from "@supabase/supabase-js"
 import { cookies } from "next/headers"
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
 
 import {
   consumeFingerprintSignupEventId,
@@ -13,6 +13,24 @@ import { getSignupPlanAction } from "@/lib/api/signup-plan-actions"
 import { SignupSetupBlockedError } from "@/lib/api/signup-setup-error"
 import { listTeamMembershipsForUserDetailed } from "@/lib/api/team-directory"
 import { completedMemberships } from "@/lib/api/team-provisioning"
+import {
+  trackCallbackFailure,
+  type CallbackFailure,
+  type CallbackFailureReason,
+} from "@/lib/auth/callback-failure"
+import {
+  csrfMatches,
+  decodePendingEmailLink,
+  EMAIL_LINK_CALLBACK_PATH,
+  EMAIL_LINK_CONFIRM_PATH,
+  EMAIL_LINK_CSRF_FIELD,
+  emailLinkCookieName,
+  emailLinkCookieOptions,
+  encodePendingEmailLink,
+  isSameOriginPost,
+  newPendingEmailLink,
+  readRequestCookie,
+} from "@/lib/auth/email-link-confirm"
 import { isGenericAuthSignupFailure } from "@/lib/auth/errors"
 import {
   classifyGoogleMembershipState,
@@ -78,6 +96,13 @@ import { DEFAULT_REGION } from "@/lib/cells"
 import { validSignupDeviceBinding } from "@/lib/fingerprint/binding-proof"
 import { fingerprintDiagnostics } from "@/lib/fingerprint/diagnostics-server"
 import { resolveFingerprintSignup } from "@/lib/fingerprint/observe"
+import {
+  heedeoRequestContext,
+  isHeedeoObservationEnabled,
+  scheduleHeedeoCaptureDiscarded,
+  scheduleHeedeoSignupObservation,
+  takeHeedeoSignupCapture,
+} from "@/lib/heedeo/observe"
 import { trackEvent } from "@/lib/posthog/actions"
 import { AUTH_EVENTS } from "@/lib/posthog/events"
 import { normalizeSignupEligibilitySnapshot } from "@/lib/slack/signup-eligibility"
@@ -92,8 +117,48 @@ import {
   staffCookieOptions,
 } from "@/lib/yc/staff-session"
 
-const TRUSTED_REDIRECT_PATTERN =
-  /^https:\/\/([a-z0-9-]+\.)?superserve\.ai(\/.*)?$/
+// Backslashes and control characters turn "/\\host" or "/<tab>/host" into a
+// link to another host once a browser parses the URL.
+const UNSAFE_PATH_CHARACTERS = /[\\\u0000-\u0020\u007f]/
+
+function scheduleCallbackDelivery(
+  kind: "analytics" | "signup_notification" | "welcome_email",
+  deliver: () => Promise<unknown>,
+) {
+  try {
+    after(async () => {
+      try {
+        await deliver()
+      } catch {
+        console.warn("Auth callback delivery failed", { kind })
+      }
+    })
+  } catch {
+    console.warn("Auth callback delivery could not be scheduled", { kind })
+  }
+}
+
+function notifySignup(...args: Parameters<typeof notifySlackOfNewUser>) {
+  const signedUpAt = new Date()
+  scheduleCallbackDelivery("signup_notification", () =>
+    notifySlackOfNewUser(
+      args[0],
+      args[1],
+      args[2],
+      args[3],
+      args[4],
+      args[5],
+      signedUpAt,
+    ),
+  )
+}
+
+function trackCallbackEvent(...args: Parameters<typeof trackEvent>) {
+  const occurredAt = new Date()
+  scheduleCallbackDelivery("analytics", () =>
+    trackEvent(args[0], args[1], args[2], occurredAt),
+  )
+}
 
 function buildRedirectUrl(origin: string, path: string): string {
   const base =
@@ -103,11 +168,55 @@ function buildRedirectUrl(origin: string, path: string): string {
   return new URL(path, base).toString()
 }
 
-function sanitizeNext(raw: string | null): string {
+/**
+ * The console's own origins. An absolute `next` is accepted only on one of
+ * these and is turned into a relative path, so the path allowlist below
+ * applies to it too. Other superserve.ai hosts are not accepted.
+ */
+function trustedOrigins(origin: string): Set<string> {
+  const origins = new Set([origin, "https://console.superserve.ai"])
+  try {
+    if (process.env.NEXT_PUBLIC_APP_URL)
+      origins.add(new URL(process.env.NEXT_PUBLIC_APP_URL).origin)
+  } catch {
+    // An invalid app URL adds no origin.
+  }
+  return origins
+}
+
+function safeRelativePath(path: string): string {
+  return path.startsWith("/") &&
+    !path.startsWith("//") &&
+    !UNSAFE_PATH_CHARACTERS.test(path)
+    ? path
+    : "/"
+}
+
+function sanitizeNext(raw: string | null, origin: string): string {
   const next = raw ?? "/"
-  if (next.startsWith("/") && !next.startsWith("//")) return next
-  if (TRUSTED_REDIRECT_PATTERN.test(next)) return next
-  return "/"
+  if (next.startsWith("/")) return safeRelativePath(next)
+  if (!next.startsWith("https://") || UNSAFE_PATH_CHARACTERS.test(next))
+    return "/"
+  try {
+    const url = new URL(next)
+    if (url.username || url.password || !trustedOrigins(origin).has(url.origin))
+      return "/"
+    // Checked again: a console URL such as "https://console.../\/evil.example"
+    // has the pathname "//evil.example", which is another host as a path.
+    return safeRelativePath(`${url.pathname}${url.search}${url.hash}`)
+  } catch {
+    return "/"
+  }
+}
+
+/**
+ * Redirects away from a callback that could not finish and schedules its
+ * `auth_callback_failed` event. The event goes out after the response, so a
+ * slow or failing PostHog never delays or changes the redirect.
+ */
+function failureRedirect(url: string, failure: CallbackFailure) {
+  trackCallbackFailure(failure)
+  return NextResponse.redirect(url)
 }
 
 /** Ends the session of an account awaiting Enterprise setup. */
@@ -136,7 +245,95 @@ async function pendingSignupResponse(
   return response
 }
 
+/**
+ * Email token links stop at a confirm page first; see email-link-confirm.ts.
+ * The OAuth code flow returns from Google and finishes here on GET.
+ */
 export async function GET(request: Request) {
+  const url = new URL(request.url)
+  // The same test as completeCallback's, so an empty `code=` cannot send a
+  // token link past this step.
+  if (url.searchParams.get("token_hash") && !url.searchParams.get("code")) {
+    const secure = url.protocol === "https:"
+    const response = NextResponse.redirect(
+      new URL(EMAIL_LINK_CONFIRM_PATH, url.origin),
+      303,
+    )
+    response.headers.set("Cache-Control", "no-store")
+    response.cookies.set(
+      emailLinkCookieName(secure),
+      encodePendingEmailLink(newPendingEmailLink(url.searchParams)),
+      emailLinkCookieOptions(secure),
+    )
+    return response
+  }
+  return completeCallback(request)
+}
+
+/**
+ * Uses an email link's token after the confirm page posts back. The post must
+ * come from this site and carry the CSRF value saved with the link.
+ */
+export async function POST(request: Request) {
+  const url = new URL(request.url)
+  const secure = url.protocol === "https:"
+  const cookieName = emailLinkCookieName(secure)
+  const pending = decodePendingEmailLink(readRequestCookie(request, cookieName))
+  // The body is read only after the cookie and origin checks pass, and only
+  // as the small URL-encoded form the confirm page posts.
+  let csrf: unknown = null
+  if (
+    pending &&
+    isSameOriginPost(request) &&
+    request.headers
+      .get("content-type")
+      ?.toLowerCase()
+      .startsWith("application/x-www-form-urlencoded")
+  ) {
+    try {
+      csrf = (await request.formData()).get(EMAIL_LINK_CSRF_FIELD)
+    } catch {
+      csrf = null
+    }
+  }
+  if (!pending || !csrfMatches(pending.csrf, csrf)) {
+    trackCallbackFailure({
+      reason: pending ? "email_link_rejected" : "email_link_expired",
+      method: "token_hash",
+      type: pending ? new URLSearchParams(pending.query).get("type") : null,
+    })
+    // The confirm page shows a fresh button, or asks for the email link
+    // again when the saved link is gone.
+    const retry = new URL(EMAIL_LINK_CONFIRM_PATH, url.origin)
+    if (pending) retry.searchParams.set("retry", "1")
+    const response = NextResponse.redirect(retry, 303)
+    response.headers.set("Cache-Control", "no-store")
+    return response
+  }
+
+  const callback = new URL(EMAIL_LINK_CALLBACK_PATH, url.origin)
+  callback.search = pending.query
+  const headers = new Headers(request.headers)
+  headers.delete("content-type")
+  headers.delete("content-length")
+  const result = await completeCallback(new Request(callback, { headers }))
+  // A 307 or 308 would repeat the POST at the next page; 303 turns it into a
+  // GET. The cookies the callback set carry over.
+  const location = result.headers.get("location")
+  let response = result
+  if (location && (result.status === 307 || result.status === 308)) {
+    response = NextResponse.redirect(location, 303)
+    for (const cookie of result.cookies.getAll()) response.cookies.set(cookie)
+  }
+  response.headers.set("Cache-Control", "no-store")
+  response.cookies.set(cookieName, "", {
+    ...emailLinkCookieOptions(secure),
+    maxAge: 0,
+  })
+  return response
+}
+
+async function completeCallback(request: Request) {
   const { searchParams, origin } = new URL(request.url)
   const requestedOffer = normalizeSignupRequestedOffer(
     searchParams.get("offer"),
@@ -150,13 +347,20 @@ export async function GET(request: Request) {
     | "magiclink"
     | "email"
     | null
-  let next = sanitizeNext(searchParams.get("next"))
+  let next = sanitizeNext(searchParams.get("next"), origin)
   // Set by the sign-in recovery options after a failed password sign-in.
   const rawSignInRecovery = searchParams.get("sign_in_recovery")
   const signInRecovery =
     rawSignInRecovery === "email_link" || rawSignInRecovery === "google"
       ? rawSignInRecovery
       : null
+  // Supabase error code of a failed exchange or verify, for analytics only.
+  let failureErrorCode: string | null = null
+  const method: CallbackFailure["method"] = code
+    ? "code"
+    : tokenHash
+      ? "token_hash"
+      : "none"
 
   if (code || tokenHash) {
     const supabase = await createServerClient()
@@ -175,13 +379,15 @@ export async function GET(request: Request) {
     }
 
     if (error) {
+      failureErrorCode = error.code ?? null
+      const failure = { method, type, errorCode: failureErrorCode }
       // Supabase's generic trigger error is not authoritative SS-499 policy
       // evidence. Preserve the existing rejected-auth redirect and report an
       // unavailable annotation rather than a definitive blocked outcome.
       const authSignupRejected = isGenericAuthSignupFailure(error.message)
       if (authSignupRejected) {
         console.warn("OAuth signup rejected by Auth trigger")
-        await notifySlackOfNewUser(
+        notifySignup(
           "",
           null,
           code ? "google" : "email",
@@ -189,12 +395,13 @@ export async function GET(request: Request) {
             kind: "unavailable",
           },
           requestedOffer,
-        ).catch(() => {})
-        return NextResponse.redirect(
+        )
+        return failureRedirect(
           buildRedirectUrl(
             origin,
             "/auth/auth-code-error?reason=signup_blocked",
           ),
+          { ...failure, reason: "signup_blocked" },
         )
       }
       console.error("Auth callback error:", error.message, {
@@ -212,8 +419,9 @@ export async function GET(request: Request) {
           if (value) signup.set(param, value)
         }
         if (next !== "/") signup.set("next", next)
-        return NextResponse.redirect(
+        return failureRedirect(
           buildRedirectUrl(origin, `/auth/signup?${signup}`),
+          { ...failure, reason: "signup_link_failed" },
         )
       }
     }
@@ -235,6 +443,8 @@ export async function GET(request: Request) {
 
       let newSignup = false
       if (user) {
+        // Failures after sign-in carry the user, so they join the person.
+        const signedIn = { method, type, userId: user.id }
         if (code && searchParams.has("staff_google_nonce")) {
           const staffProof = await completeStaffGoogle(
             exchangedSession,
@@ -311,11 +521,12 @@ export async function GET(request: Request) {
             }
             if (!provenExistingGoogle) {
               await supabase.auth.signOut().catch(() => {})
-              return NextResponse.redirect(
+              return failureRedirect(
                 buildRedirectUrl(
                   origin,
                   "/auth/auth-code-error?reason=pricing_unavailable&signup_offer=enterprise",
                 ),
+                { ...signedIn, reason: "pricing_unavailable" },
               )
             }
           }
@@ -372,6 +583,10 @@ export async function GET(request: Request) {
               })}`
             : null
         const membershipFailureResponse = (googleProofRecovery = false) => {
+          const degraded = {
+            ...signedIn,
+            reason: "membership_lookup_degraded",
+          } as const
           if (googleProofRecovery && paidSetupRecovery) {
             // The directory has not established a new Google account yet, so
             // its pre-auth proof must remain unbound. Resume through signup's
@@ -383,24 +598,27 @@ export async function GET(request: Request) {
                 next: saved.get("next")!,
               },
             )}`
-            return NextResponse.redirect(
+            return failureRedirect(
               buildRedirectUrl(
                 origin,
                 `/auth/signup?${new URLSearchParams({ complete_google: "1", next: preparation })}`,
               ),
+              degraded,
             )
           }
           // An invitee retries toward the invitation instead of first-team
           // setup; an unproven Google invitee needs signup's proof gate first.
           const invite = inviteReturnPath(next)
           if (googleProofRecovery && invite && !paidSetupRecovery)
-            return NextResponse.redirect(
+            return failureRedirect(
               buildRedirectUrl(
                 origin,
                 `/auth/signup?${new URLSearchParams({ complete_google: "1", next: invite })}`,
               ),
+              degraded,
             )
-          return NextResponse.redirect(
+          // The event reason matches the reason the error page shows.
+          return failureRedirect(
             buildRedirectUrl(
               origin,
               paidSetupRecovery ??
@@ -409,6 +627,9 @@ export async function GET(request: Request) {
                   ...(invite ? { next: invite } : {}),
                 })}`,
             ),
+            paidSetupRecovery
+              ? { ...signedIn, reason: "account_setup" }
+              : degraded,
           )
         }
         const signupAttemptId =
@@ -418,6 +639,9 @@ export async function GET(request: Request) {
           : "email"
         let isNewUser = false
         let signupEligibilitySnapshot: unknown
+        // Read after the response by the Heedeo observation (observe-only).
+        let heedeoSignupBlocked = false
+        let heedeoOriginalSignup: boolean | undefined
 
         if (code && isGoogleUser(user)) {
           const originIntent = searchParams.get("google_signin_intent")
@@ -449,7 +673,7 @@ export async function GET(request: Request) {
           }
 
           if (directory.kind === "indeterminate") {
-            await trackEvent(AUTH_EVENTS.SIGN_IN_FAILED, user.id, {
+            trackCallbackEvent(AUTH_EVENTS.SIGN_IN_FAILED, user.id, {
               provider,
               email: user.email,
               reason: "membership_lookup_degraded",
@@ -474,7 +698,7 @@ export async function GET(request: Request) {
             if (!proofValid) {
               const proofFailure =
                 await googleSignupProofFailure(signupAttemptId)
-              await trackEvent(
+              trackCallbackEvent(
                 AUTH_EVENTS.GOOGLE_SIGNUP_BYPASS_BLOCKED,
                 user.id,
                 {
@@ -500,11 +724,12 @@ export async function GET(request: Request) {
                   signupOfferParam,
                 )
               if (next !== "/") recoveryUrl.searchParams.set("next", next)
-              return NextResponse.redirect(
+              return failureRedirect(
                 buildRedirectUrl(
                   origin,
                   `${recoveryUrl.pathname}${recoveryUrl.search}`,
                 ),
+                { ...signedIn, reason: proofFailure },
               )
             }
             console.info("Google OAuth signup proof validated at callback")
@@ -525,8 +750,12 @@ export async function GET(request: Request) {
                   ),
                 )
                 await supabase.auth.signOut().catch(() => {})
-                return NextResponse.redirect(
-                  buildRedirectUrl(origin, "/auth/auth-code-error"),
+                return failureRedirect(
+                  buildRedirectUrl(
+                    origin,
+                    "/auth/auth-code-error?reason=enterprise_hold_failed",
+                  ),
+                  { ...signedIn, reason: "enterprise_hold_failed" },
                 )
               }
             }
@@ -539,6 +768,7 @@ export async function GET(request: Request) {
               user.id,
               user.created_at,
             )
+            heedeoOriginalSignup = original?.originalSignup
             if (!original || !original.originalSignup) {
               fingerprintDiagnostics({
                 userId: user.id,
@@ -619,11 +849,58 @@ export async function GET(request: Request) {
               }
             }
             if (signupAttemptId) {
-              await trackEvent(AUTH_EVENTS.SIGNUP_ATTEMPT_ASSOCIATED, user.id, {
-                signup_attempt_id: signupAttemptId,
-                superserve_user_id: user.id,
-                signup_method: "google",
-                observed_at: new Date().toISOString(),
+              trackCallbackEvent(
+                AUTH_EVENTS.SIGNUP_ATTEMPT_ASSOCIATED,
+                user.id,
+                {
+                  signup_attempt_id: signupAttemptId,
+                  superserve_user_id: user.id,
+                  signup_method: "google",
+                  observed_at: new Date().toISOString(),
+                },
+              )
+            }
+          }
+          if (isHeedeoObservationEnabled()) {
+            // Observe-only, after the response. Only the attempt that created
+            // the account is a sign-up: a returning account, or one that comes
+            // back before its team exists, has its capture dropped unsent.
+            const heedeoCapture = await takeHeedeoSignupCapture()
+            // From the Google identity for this address, not the editable
+            // `user_metadata`.
+            const emailVerified = user.identities?.find(
+              (identity) =>
+                identity.provider === "google" &&
+                typeof identity.identity_data?.email === "string" &&
+                identity.identity_data.email.toLowerCase() ===
+                  user.email?.toLowerCase(),
+            )?.identity_data?.email_verified
+            const createdNow =
+              heedeoOriginalSignup ??
+              Date.now() - Date.parse(user.created_at) < 30000
+            if (isNewUser && createdNow) {
+              const heedeoRequest = heedeoRequestContext(
+                request.headers,
+                "GET",
+                "/auth/callback/",
+              )
+              scheduleHeedeoSignupObservation(() => ({
+                signupAttemptId,
+                signupMethod: "google",
+                email: user.email ?? null,
+                userId: user.id,
+                status: heedeoSignupBlocked ? "failed" : "succeeded",
+                capture: heedeoCapture,
+                request: heedeoRequest,
+                ...(typeof emailVerified === "boolean"
+                  ? { oauthEmailVerified: emailVerified }
+                  : {}),
+              }))
+            } else if (heedeoCapture) {
+              scheduleHeedeoCaptureDiscarded({
+                signupAttemptId,
+                userId: user.id,
+                capture: heedeoCapture,
               })
             }
           }
@@ -690,18 +967,20 @@ export async function GET(request: Request) {
                 )
             } catch (error) {
               if (error instanceof SignupRestrictedError) {
-                await notifySlackOfNewUser(
+                heedeoSignupBlocked = true
+                notifySignup(
                   user.email || "",
                   user.user_metadata?.full_name || null,
                   provider,
                   { kind: "blocked" },
                   requestedOffer,
-                ).catch(() => {})
-                return NextResponse.redirect(
+                )
+                return failureRedirect(
                   buildRedirectUrl(
                     origin,
                     "/auth/auth-code-error?reason=signup_blocked",
                   ),
+                  { ...signedIn, reason: "signup_blocked" },
                 )
               }
               throw error
@@ -710,43 +989,47 @@ export async function GET(request: Request) {
         }
 
         if (code && isNewUser && signupOffer === "enterprise") {
-          await notifySlackOfNewUser(
+          notifySignup(
             user.email || "",
             user.user_metadata?.full_name || null,
             provider,
             normalizeSignupEligibilitySnapshot(signupEligibilitySnapshot),
             requestedOffer,
             true,
-          ).catch(() => {})
+          )
           return pendingSignupResponse(supabase, origin, user)
         }
 
         if (isNewUser) {
-          await notifySlackOfNewUser(
+          notifySignup(
             user.email || "",
             user.user_metadata?.full_name || null,
             provider,
             normalizeSignupEligibilitySnapshot(signupEligibilitySnapshot),
             requestedOffer,
-          ).catch(() => {})
-          Promise.resolve(
+          )
+          scheduleCallbackDelivery("welcome_email", () =>
             sendWelcomeEmail(
               user.email || "",
               user.user_metadata?.full_name || "there",
             ),
-          ).catch(() => {})
+          )
         }
 
-        await trackEvent(
-          isNewUser
+        // newSignup, not isNewUser: an email signup confirmed more than 30 s
+        // after the account was created is still the account's first
+        // confirmation. A used or expired confirmation link fails verifyOtp
+        // above, so a second click cannot reach this line.
+        trackCallbackEvent(
+          newSignup
             ? AUTH_EVENTS.SIGN_UP_COMPLETED
             : AUTH_EVENTS.SIGN_IN_COMPLETED,
           user.id,
           {
             provider,
             email: user.email,
-            is_new_user: isNewUser,
-            ...(isNewUser && requestedOffer
+            is_new_user: newSignup,
+            ...(newSignup && requestedOffer
               ? { requested_offer: requestedOffer }
               : {}),
             ...(signInRecovery ? { sign_in_recovery: signInRecovery } : {}),
@@ -763,7 +1046,6 @@ export async function GET(request: Request) {
             : null)
         if (
           !next.startsWith("/device") &&
-          !next.startsWith("https://") &&
           !/^\/onboarding\/(?:plan|payment)\/?(?:\?|$)/.test(next) &&
           !isSignupCheckoutPath(next) &&
           !isSignupCheckoutReturnPath(next) &&
@@ -807,16 +1089,18 @@ export async function GET(request: Request) {
               next,
             )
           } catch (error) {
+            const reason =
+              error instanceof SignupSetupBlockedError
+                ? error.reason
+                : "account_setup"
             const recovery = new URLSearchParams({
-              reason:
-                error instanceof SignupSetupBlockedError
-                  ? error.reason
-                  : "account_setup",
+              reason,
               account: user.id,
               next,
             })
-            return NextResponse.redirect(
+            return failureRedirect(
               buildRedirectUrl(origin, `/auth/auth-code-error?${recovery}`),
+              { ...signedIn, reason },
             )
           }
         }
@@ -837,9 +1121,7 @@ export async function GET(request: Request) {
         }
       }
 
-      const response = NextResponse.redirect(
-        next.startsWith("https://") ? next : buildRedirectUrl(origin, next),
-      )
+      const response = NextResponse.redirect(buildRedirectUrl(origin, next))
       if (user && newSignup && requestedOffer) {
         response.cookies.set(
           PLAN_OFFER_COOKIE,
@@ -858,9 +1140,26 @@ export async function GET(request: Request) {
       return response
     }
   }
+  // Only a failed exchange or verify, or a request without either
+  // credential, reaches this point. A provider or Supabase-hosted failure
+  // returns here with `error`/`error_code` and no credential.
+  const providerErrorCode =
+    searchParams.get("error_code") ?? searchParams.get("error")
+  const reason: CallbackFailureReason = code
+    ? "exchange_failed"
+    : tokenHash
+      ? "otp_failed"
+      : providerErrorCode
+        ? "provider_error"
+        : "missing_code"
   // A failed exchange keeps the invitation, so its retry can still join it.
   const invite = inviteReturnPath(next)
-  return NextResponse.redirect(
-    `${origin}/auth/auth-code-error${invite ? `?${new URLSearchParams({ next: invite })}` : ""}`,
-  )
+  const errorParams = new URLSearchParams({ reason })
+  if (invite) errorParams.set("next", invite)
+  return failureRedirect(`${origin}/auth/auth-code-error?${errorParams}`, {
+    reason,
+    method,
+    type,
+    errorCode: code || tokenHash ? failureErrorCode : providerErrorCode,
+  })
 }

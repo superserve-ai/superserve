@@ -1,4 +1,11 @@
-export type SandboxStatus = "active" | "paused" | "resuming" | "failed"
+export type SandboxStatus =
+  | "starting"
+  | "active"
+  | "pausing"
+  | "paused"
+  | "resuming"
+  | "migrating"
+  | "failed"
 export type PreviewAccess = "legacy_public" | "public" | "private"
 export type PreviewAccessPolicy = Exclude<PreviewAccess, "legacy_public">
 
@@ -17,6 +24,10 @@ export interface SandboxListItem {
   memory_max_mib?: number
   /** Memory the sandbox last held; absent when memory is fixed. */
   memory_current_mib?: number | null
+  /** Seconds memory must stay low after growing before it shrinks back; absent when the platform default applies. */
+  memory_shrink_after_seconds?: number
+  /** Ceiling the CPU count can grow to while running; absent when it is fixed. */
+  vcpu_max?: number
   snapshot_id?: string
   /** The saved snapshot this sandbox was created from. */
   source_snapshot_id?: string
@@ -60,6 +71,10 @@ export interface CreateSandboxRequest {
   from_template?: string
   /** Saved snapshot ID to continue from; excludes from_template. */
   from_snapshot?: string
+  /** Fixed vCPU count within the template's CPU range. */
+  vcpu?: number
+  /** Fixed memory within the template's memory range, in 2 MiB steps. */
+  memory_mib?: number
   timeout_seconds?: number
   /** Pause after this many seconds with no activity. */
   idle_timeout_seconds?: number
@@ -146,6 +161,12 @@ export interface CreateApiKeyResponse {
 
 export type SnapshotStatus = "creating" | "ready" | "failed" | "deleting"
 
+/** Inclusive bounds. */
+export interface SnapshotSizeRange {
+  min: number
+  max: number
+}
+
 export interface SnapshotResponse {
   id: string
   sandbox_id: string
@@ -159,6 +180,11 @@ export interface SnapshotResponse {
     memory_mib: number
     disk_mib: number
     memory_max_mib?: number
+    vcpu_max?: number
+    /** vCPU counts a sandbox from this snapshot may choose; absent when it can't. */
+    vcpu_range?: SnapshotSizeRange
+    /** Memory sizes (2 MiB steps from min) a sandbox from it may choose. */
+    memory_range_mib?: SnapshotSizeRange
   }
   created_at: string
   ready_at: string | null
@@ -259,8 +285,18 @@ export interface CreateTemplateRequest {
   vcpu?: number
   memory_mib?: number
   memory_max_mib?: number
+  memory_shrink_after_seconds?: number
+  vcpu_max?: number
+  size_range?: TemplateSizeRange
   disk_mib?: number
   build_spec: BuildSpec
+}
+
+/** Largest size a sandbox may choose at create; the range starts at the
+ *  template's vcpu / memory_mib. */
+export interface TemplateSizeRange {
+  vcpu_max?: number
+  memory_max_mib?: number
 }
 
 export interface CreateTemplateResponse {
@@ -273,6 +309,12 @@ export interface CreateTemplateResponse {
   disk_mib: number
   /** Ceiling memory can grow to while running; absent when memory is fixed. */
   memory_max_mib?: number
+  /** Seconds memory must stay low after growing before it shrinks back; absent when the platform default applies. */
+  memory_shrink_after_seconds?: number
+  /** Ceiling the CPU count can grow to while running; absent when it is fixed. */
+  vcpu_max?: number
+  /** Sizes sandboxes may choose at create; absent when they can't choose. */
+  size_range?: TemplateSizeRange
   created_at: string
   build_id: string
 }
@@ -287,6 +329,12 @@ export interface TemplateResponse {
   disk_mib: number
   /** Ceiling memory can grow to while running; absent when memory is fixed. */
   memory_max_mib?: number
+  /** Seconds memory must stay low after growing before it shrinks back; absent when the platform default applies. */
+  memory_shrink_after_seconds?: number
+  /** Ceiling the CPU count can grow to while running; absent when it is fixed. */
+  vcpu_max?: number
+  /** Sizes sandboxes may choose at create; absent when they can't choose. */
+  size_range?: TemplateSizeRange
   size_bytes?: number
   error_message?: string
   created_at: string
@@ -448,7 +496,7 @@ export interface SecretSandboxBinding {
   sandbox_id: string
   sandbox_name: string
   env_key: string
-  status: "active" | "paused" | "resuming" | "failed"
+  status: SandboxStatus
 }
 
 export interface ProviderShortcut {
