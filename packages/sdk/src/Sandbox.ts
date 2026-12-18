@@ -338,6 +338,9 @@ export class Sandbox {
     }
     if (options.vcpu !== undefined) body.vcpu = options.vcpu
     if (options.memoryMib !== undefined) body.memory_mib = options.memoryMib
+    if (options.vcpuMax !== undefined) body.vcpu_max = options.vcpuMax
+    if (options.memoryMaxMib !== undefined)
+      body.memory_max_mib = options.memoryMaxMib
     if (options.metadata !== undefined) body.metadata = options.metadata
     if (options.envVars !== undefined) body.env_vars = options.envVars
     if (options.secrets !== undefined) body.secrets = options.secrets

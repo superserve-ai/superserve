@@ -58,6 +58,12 @@ Leave either out to keep the template's default size. Sandboxes created from a
 snapshot can pick a size within the range the snapshot records. See
 [Custom size](https://docs.superserve.ai/sandbox/size).
 
+Add a ceiling to let a chosen size grow under load and shrink back:
+
+```python
+Sandbox.create(name="build", from_template="my-env", vcpu=1, vcpu_max=4)
+```
+
 ## Preview URLs
 
 Choose the default access for new ports, publish only the ports you intend to

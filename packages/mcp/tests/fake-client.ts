@@ -42,6 +42,7 @@ interface FakeSandbox {
   idleTimeoutSeconds?: number
   vcpuCount: number
   memoryMib: number
+  memoryMaxMib?: number
   memoryShrinkAfterSeconds?: number
   vcpuMax?: number
   previewAccess: PreviewAccess
@@ -138,6 +139,8 @@ export function createFakeClient(): FakeClient {
         idleTimeoutSeconds: input.idleTimeoutSeconds,
         vcpuCount: input.vcpu ?? 2,
         memoryMib: input.memoryMib ?? 2048,
+        vcpuMax: input.vcpuMax,
+        memoryMaxMib: input.memoryMaxMib,
         previewAccess: input.previewAccess ?? "public",
         publishedPorts: new Map(),
         secrets: Object.entries(input.secrets ?? {}).map(
@@ -202,6 +205,7 @@ export function createFakeClient(): FakeClient {
         status: sb.status,
         vcpuCount: sb.vcpuCount,
         memoryMib: sb.memoryMib,
+        memoryMaxMib: sb.memoryMaxMib,
         createdAt: new Date(0),
         timeoutSeconds: sb.timeoutSeconds,
         idleTimeoutSeconds: sb.idleTimeoutSeconds,
