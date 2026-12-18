@@ -1,7 +1,8 @@
 """HTTP client wrapping httpx with sync and async variants.
 
 Supports an optional injected ``httpx.Client`` / ``httpx.AsyncClient`` for
-connection pooling and retry logic for idempotent methods (GET, DELETE).
+connection pooling and retry logic for idempotent requests (GET, DELETE, and a
+POST carrying an ``Idempotency-Key`` header).
 """
 
 from __future__ import annotations
@@ -200,6 +201,13 @@ def _parse_retry_after(value: str | None) -> float | None:
 
 def _should_retry_status(method: str, status_code: int) -> bool:
     return method.upper() in _IDEMPOTENT_METHODS and status_code in _RETRY_STATUS_CODES
+
+
+def _is_idempotent(method: str, headers: dict[str, str]) -> bool:
+    # The server replays a keyed POST instead of repeating it, so it is safe to retry.
+    return method in _IDEMPOTENT_METHODS or (
+        method == "POST" and "Idempotency-Key" in headers
+    )
 
 
 def _build_error_body(response: httpx.Response) -> dict[str, Any]:
@@ -434,7 +442,7 @@ def _do_request_with_retry(
 
     Retries on 429/502/503/504 and on transient connection errors
     (``httpx.ConnectError``, ``httpx.ReadError``, ``httpx.RemoteProtocolError``).
-    Never retries non-idempotent methods.
+    Never retries a POST without an ``Idempotency-Key`` header, or PATCH.
     """
     deadline = None if budget is None else time.monotonic() + budget
     if client is None:
@@ -442,6 +450,7 @@ def _do_request_with_retry(
     assert client is not None
 
     method_upper = method.upper()
+    idempotent = _is_idempotent(method_upper, headers)
     last_exc: BaseException | None = None
 
     max_attempts = _MAX_ATTEMPTS
@@ -465,7 +474,7 @@ def _do_request_with_retry(
             ) from exc
         except _RETRY_CONNECTION_EXCEPTIONS as exc:
             last_exc = exc
-            if method_upper not in _IDEMPOTENT_METHODS or attempt >= max_attempts - 1:
+            if not idempotent or attempt >= max_attempts - 1:
                 raise SandboxError(f"Network error: {exc}") from exc
             time.sleep(_retry_delay(_compute_backoff(attempt), deadline))
             continue
@@ -483,9 +492,8 @@ def _do_request_with_retry(
             max_attempts = _CONFLICT_MAX_ATTEMPTS
 
         is_retryable = (
-            _should_retry_status(method_upper, response.status_code)
-            or retry_this_conflict
-        )
+            idempotent and response.status_code in _RETRY_STATUS_CODES
+        ) or retry_this_conflict
 
         if is_retryable and attempt < max_attempts - 1:
             delay: float
@@ -720,6 +728,7 @@ async def _async_do_request_with_retry(
     assert client is not None
 
     method_upper = method.upper()
+    idempotent = _is_idempotent(method_upper, headers)
     last_exc: BaseException | None = None
 
     try:
@@ -744,10 +753,7 @@ async def _async_do_request_with_retry(
                 ) from exc
             except _RETRY_CONNECTION_EXCEPTIONS as exc:
                 last_exc = exc
-                if (
-                    method_upper not in _IDEMPOTENT_METHODS
-                    or attempt >= max_attempts - 1
-                ):
+                if not idempotent or attempt >= max_attempts - 1:
                     raise SandboxError(f"Network error: {exc}") from exc
                 await asyncio.sleep(_retry_delay(_compute_backoff(attempt), deadline))
                 continue
@@ -765,9 +771,8 @@ async def _async_do_request_with_retry(
                 max_attempts = _CONFLICT_MAX_ATTEMPTS
 
             is_retryable = (
-                _should_retry_status(method_upper, response.status_code)
-                or retry_this_conflict
-            )
+                idempotent and response.status_code in _RETRY_STATUS_CODES
+            ) or retry_this_conflict
 
             if is_retryable and attempt < max_attempts - 1:
                 delay: float

@@ -103,7 +103,7 @@ The SDK automatically retries transient failures on `GET` and `DELETE` requests 
 
 On a `429` that has a `Retry-After` header, the SDK uses that value, up to its maximum backoff, as the wait before the next attempt.
 
-`POST` / `PATCH` requests are **not** retried automatically because they aren't safely idempotent - the SDK surfaces the error so you can decide.
+`POST` / `PATCH` requests are **not** retried automatically because they aren't safely idempotent - the SDK surfaces the error so you can decide. The exception is `Sandbox.create`, which sends an `Idempotency-Key` so a retry returns the sandbox the first attempt created.
 
 ## `RateLimitError`
 

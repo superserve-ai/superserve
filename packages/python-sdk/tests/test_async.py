@@ -108,6 +108,30 @@ class TestAsyncSandboxSmoke:
             finally:
                 await sbx._close_http_client()
 
+    async def test_create_retries_a_503_with_the_same_idempotency_key(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                side_effect=[
+                    httpx.Response(503, json={"error": {"message": "busy"}}),
+                    httpx.Response(201, json=_raw()),
+                ]
+            )
+            sbx = await AsyncSandbox.create(name="x", idempotency_key="create-1")
+            await sbx._close_http_client()
+            assert [c.request.headers["Idempotency-Key"] for c in route.calls] == [
+                "create-1",
+                "create-1",
+            ]
+
+    async def test_create_sends_a_default_idempotency_key(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                return_value=httpx.Response(201, json=_raw())
+            )
+            sbx = await AsyncSandbox.create(name="x")
+            await sbx._close_http_client()
+            assert route.calls.last.request.headers["Idempotency-Key"]
+
     async def test_get_preview_url(self) -> None:
         with respx.mock() as router:
             router.post(f"{API}/sandboxes").mock(

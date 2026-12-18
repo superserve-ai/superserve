@@ -81,8 +81,9 @@ import {
 
 /** How long `pause()` waits for the host across every request it makes. */
 /**
- * A key for one capture request. `crypto.randomUUID` is missing on Node 18 and
- * on pages served over plain HTTP; a key only has to be unique, not secret.
+ * A key for one create or capture request. `crypto.randomUUID` is missing on
+ * Node 18 and on pages served over plain HTTP; a key only has to be unique,
+ * not secret.
  */
 function newIdempotencyKey(): string {
   const uuid = globalThis.crypto?.randomUUID?.()
@@ -353,7 +354,10 @@ export class Sandbox {
     const raw = await request<ApiSandboxResponse>({
       method: "POST",
       url: `${config.baseUrl}/sandboxes`,
-      headers: { "X-API-Key": config.apiKey },
+      headers: {
+        "X-API-Key": config.apiKey,
+        "Idempotency-Key": options.idempotencyKey ?? newIdempotencyKey(),
+      },
       body,
       signal: options.signal,
     })

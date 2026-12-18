@@ -296,6 +296,44 @@ class TestCreate:
             with pytest.raises(SandboxError, match="access_token"):
                 Sandbox.create(name="my-box")
 
+    def test_sends_a_fresh_idempotency_key_per_call(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                return_value=httpx.Response(201, json=_raw())
+            )
+            for _ in range(2):
+                Sandbox.create(name="my-box")._close_http_client()
+            keys = [c.request.headers["Idempotency-Key"] for c in route.calls]
+            assert all(keys) and keys[0] != keys[1]
+
+    def test_retries_a_503_with_the_same_idempotency_key(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                side_effect=[
+                    httpx.Response(503, json={"error": {"message": "busy"}}),
+                    httpx.Response(201, json=_raw()),
+                ]
+            )
+            sandbox = Sandbox.create(name="my-box", idempotency_key="create-1")
+            sandbox._close_http_client()
+            assert route.call_count == 2
+            assert [c.request.headers["Idempotency-Key"] for c in route.calls] == [
+                "create-1",
+                "create-1",
+            ]
+
+    def test_reused_idempotency_key_surfaces_as_api_error(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                return_value=httpx.Response(
+                    422, json={"error": {"code": "idempotency_key_reused"}}
+                )
+            )
+            with pytest.raises(SandboxError) as exc_info:
+                Sandbox.create(name="my-box", idempotency_key="k")
+            assert exc_info.value.code == "idempotency_key_reused"
+            assert route.call_count == 1
+
 
 class TestConnect:
     def test_gets_and_returns_instance(self) -> None:

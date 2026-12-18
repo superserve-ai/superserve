@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import threading
 import time
+import uuid
 from typing import TYPE_CHECKING, Any, Sequence
 from urllib.parse import quote, urlencode
 
@@ -247,6 +248,7 @@ class Sandbox:
         secrets: dict[str, str] | None = None,
         network: NetworkConfig | None = None,
         preview_access: PreviewAccessPolicy | None = None,
+        idempotency_key: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
     ) -> Sandbox:
@@ -268,6 +270,11 @@ class Sandbox:
         ``memory_mib`` needs one of a sandbox created with a chosen memory size.
         The chosen size is fixed for the sandbox's life. Omit to inherit the
         source's configuration.
+
+        ``idempotency_key`` makes the create safe to retry: a repeat with the
+        same key and options returns the sandbox the first call created. A
+        random key is used when omitted, so the SDK's own retries never
+        duplicate a sandbox.
         """
         config = resolve_config(api_key=api_key, base_url=base_url)
 
@@ -321,7 +328,10 @@ class Sandbox:
         raw = api_request(
             "POST",
             f"{config.base_url}/sandboxes",
-            headers={"X-API-Key": config.api_key},
+            headers={
+                "X-API-Key": config.api_key,
+                "Idempotency-Key": idempotency_key or str(uuid.uuid4()),
+            },
             json_body=body,
         )
         token = raw.get("access_token") if raw else None
