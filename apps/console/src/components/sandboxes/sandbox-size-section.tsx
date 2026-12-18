@@ -281,7 +281,12 @@ export function SizeSection({
             <SubRow label="Max memory">
               <Stepper
                 label="Max memory"
-                steps={memorySteps(memoryMib, memoryRange.max)}
+                // Keep a ceiling set before Memory moved off its grid.
+                steps={memorySteps(
+                  memoryMib,
+                  memoryRange.max,
+                  max.memoryMib ?? undefined,
+                )}
                 value={max.memoryMib ?? memoryMib}
                 onChange={(m) =>
                   onMaxChange({ ...max, memoryMib: keepMax(m, memoryMib) })

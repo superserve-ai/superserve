@@ -266,6 +266,24 @@ describe("Create Sandbox size from a snapshot", () => {
     expect(create()).toMatchObject({ memory_mib: 2050 })
   })
 
+  it("keeps a memory max reachable after Memory moves off its grid", () => {
+    snapshots.data = [
+      snapshot(SNAP_A, "warm", {
+        memory_mib: 2050,
+        memory_range_mib: { min: 1024, max: 4096 },
+      }),
+    ]
+    openSnapshot(SNAP_A)
+    choose()
+    const maxMem = screen.getByRole("spinbutton", { name: "Max memory" })
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max memory" }))
+    expect(maxMem).toHaveAttribute("aria-valuenow", "2306")
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Memory" }))
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max memory" }))
+    expect(maxMem).toHaveAttribute("aria-valuenow", "2560")
+    expect(create()).toMatchObject({ memory_mib: 2048, memory_max_mib: 2560 })
+  })
+
   it("offers only the vCPU stepper for a CPU-only range, and Use default sends nothing", () => {
     snapshots.data = [
       snapshot(SNAP_A, "warm", { vcpu_range: { min: 1, max: 4 } }),
