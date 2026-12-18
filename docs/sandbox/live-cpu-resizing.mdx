@@ -53,13 +53,39 @@ You can combine it with [live memory resizing](/sandbox/live-memory-resizing) on
 
 On a template with a [size range](/sandbox/size), a sandbox can pick its own starting vCPUs and the most it can grow to. Pass `vcpu_max` with `vcpu` when you create the sandbox, or when you create one from a snapshot:
 
-```bash
+<CodeGroup>
+
+```typescript TypeScript
+const sandbox = await Sandbox.create({
+  name: "build",
+  fromTemplate: "my-sized-env",
+  vcpu: 2,
+  vcpuMax: 6,
+})
+```
+
+```python Python
+sandbox = Sandbox.create(
+    name="build", from_template="my-sized-env", vcpu=2, vcpu_max=6
+)
+```
+
+```bash CLI
+superserve sandbox create --name build --template my-sized-env \
+  --vcpu 2 --vcpu-max 6
+```
+
+```bash REST
 curl -X POST https://api.superserve.ai/sandboxes \
   -H "X-API-Key: $SUPERSERVE_API_KEY" -H "Content-Type: application/json" \
   -d '{"name": "build", "from_template": "my-sized-env", "vcpu": 2, "vcpu_max": 6}'
 ```
 
-`vcpu_max` must be at least `vcpu` and within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `vcpu`.
+</CodeGroup>
+
+With the [MCP server](/integrations/mcp), pass `vcpu` and `vcpu_max` to `sandbox_create`.
+
+`vcpuMax` / `vcpu_max` must be at least `vcpu` and within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `vcpu`.
 
 In the rare case a sandbox has to be restored from a disk backup instead of its saved memory, it comes back at its starting vCPUs and stays there.
 

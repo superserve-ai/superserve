@@ -51,13 +51,39 @@ See [Growing memory](/templates/build-spec#growing-memory) for the values `memor
 
 On a template with a [size range](/sandbox/size), a sandbox can pick its own starting memory and the most it can grow to. Pass `memory_max_mib` with `memory_mib` when you create the sandbox, or when you create one from a snapshot:
 
-```bash
+<CodeGroup>
+
+```typescript TypeScript
+const sandbox = await Sandbox.create({
+  name: "build",
+  fromTemplate: "my-sized-env",
+  memoryMib: 4096,
+  memoryMaxMib: 8192,
+})
+```
+
+```python Python
+sandbox = Sandbox.create(
+    name="build", from_template="my-sized-env", memory_mib=4096, memory_max_mib=8192
+)
+```
+
+```bash CLI
+superserve sandbox create --name build --template my-sized-env \
+  --memory 4G --memory-max 8G
+```
+
+```bash REST
 curl -X POST https://api.superserve.ai/sandboxes \
   -H "X-API-Key: $SUPERSERVE_API_KEY" -H "Content-Type: application/json" \
   -d '{"name": "build", "from_template": "my-sized-env", "memory_mib": 4096, "memory_max_mib": 8192}'
 ```
 
-`memory_max_mib` must be at least `memory_mib`, within the template's range in 2 MiB steps, and within your plan's memory limit. The sandbox starts with `memory_mib`, grows under pressure, and shrinks back to it after the template's [shrink delay](#shrink-timing). Without `memory_max_mib`, `memory_mib` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `memory_mib`.
+</CodeGroup>
+
+With the [MCP server](/integrations/mcp), pass `memory_mib` and `memory_max_mib` to `sandbox_create`.
+
+`memoryMaxMib` / `memory_max_mib` must be at least `memory_mib`, within the template's range in 2 MiB steps, and within your plan's memory limit. The sandbox starts with `memory_mib`, grows under pressure, and shrinks back to it after the template's [shrink delay](#shrink-timing). Without `memory_max_mib`, `memory_mib` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `memory_mib`.
 
 In the rare case a sandbox has to be restored from a disk backup instead of its saved memory, it comes back at its starting size and stays there.
 
