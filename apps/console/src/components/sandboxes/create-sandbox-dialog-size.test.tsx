@@ -89,6 +89,36 @@ describe("Create Sandbox size", () => {
     expect(create()).toMatchObject({ vcpu: 2, memory_mib: 4096 })
   })
 
+  it("sends a max only once raised above the chosen size", () => {
+    open("ranged-env")
+    choose()
+    const maxCpu = screen.getByRole("spinbutton", { name: "Max vCPU" })
+    expect(maxCpu).toHaveAttribute("aria-valuetext", "Fixed")
+    expect(maxCpu).toHaveAttribute("aria-valuemax", "4")
+    fireEvent.keyDown(maxCpu, { key: "End" })
+    fireEvent.keyDown(screen.getByRole("spinbutton", { name: "Max memory" }), {
+      key: "End",
+    })
+    expect(summary()).toBe("1 vCPU · 1 GB · can grow to 4 vCPU · 4 GB")
+    expect(create()).toMatchObject({
+      vcpu: 1,
+      vcpu_max: 4,
+      memory_mib: 1024,
+      memory_max_mib: 4096,
+    })
+  })
+
+  it("drops a max the chosen size moves past", () => {
+    open("ranged-env")
+    choose()
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max vCPU" }))
+    fireEvent.click(screen.getByRole("button", { name: "Increase vCPU" }))
+    expect(
+      screen.getByRole("spinbutton", { name: "Max vCPU" }),
+    ).toHaveAttribute("aria-valuetext", "Fixed")
+    expect(create()).not.toHaveProperty("vcpu_max")
+  })
+
   it("sends nothing after Use default", () => {
     open("ranged-env")
     choose()
