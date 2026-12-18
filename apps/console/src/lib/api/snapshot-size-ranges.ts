@@ -29,9 +29,9 @@ export function snapshotSizeRanges(s: SnapshotSizeRow): {
     memory_range_mib?: SnapshotSizeRange
   } = {}
 
-  if (s.vcpu_max != null && s.vcpu_count > 0 && s.vcpu_selectable) {
-    out.vcpu_range = { min: s.vcpu_count, max: s.vcpu_max }
-  } else if (
+  // A sized source's image range comes first: its vcpu_max is a growth
+  // ceiling, not what a copy may choose.
+  if (
     s.fixed_cpu_image_min_vcpus != null &&
     s.fixed_cpu_image_min_vcpus > 0 &&
     s.fixed_cpu_image_vcpus != null
@@ -40,21 +40,26 @@ export function snapshotSizeRanges(s: SnapshotSizeRow): {
       min: s.fixed_cpu_image_min_vcpus,
       max: s.fixed_cpu_image_vcpus,
     }
+  } else if (s.vcpu_max != null && s.vcpu_count > 0 && s.vcpu_selectable) {
+    out.vcpu_range = { min: s.vcpu_count, max: s.vcpu_max }
   }
 
-  // Only a fixed RAM grant on a consistent memory image: the image uses
-  // 128 MiB slots and a 2 MiB block, and the grant sits within it.
+  // Only a RAM grant on a consistent memory image: the image uses 128 MiB
+  // slots and a 2 MiB block, and the grant (and any growth ceiling) sits
+  // within it.
   const boot = s.fixed_memory_image_boot_mib
   const max = s.fixed_memory_image_max_mib
   const grant = s.memory_mib
+  const ceiling = s.memory_max_mib
   if (
     boot != null &&
     max != null &&
     boot > 0 &&
     max > boot &&
     grant > 0 &&
-    s.memory_max_mib == null &&
-    s.memory_shrink_after_seconds == null &&
+    (ceiling == null
+      ? s.memory_shrink_after_seconds == null
+      : ceiling > grant && ceiling <= max) &&
     (max - boot) % 128 === 0 &&
     grant >= boot &&
     grant - boot <= max - boot &&

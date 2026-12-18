@@ -205,6 +205,18 @@ describe("SandboxTableRow memory", () => {
       screen.getByRole("cell", { name: "2CPU | 1024–4096MB" }),
     ).toBeInTheDocument()
   })
+
+  it("shows a sized sandbox's growth ceiling as its range", () => {
+    mount({
+      ...sandbox,
+      vcpu_max: 6,
+      memory_max_mib: 8192,
+      memory_current_mib: 2048,
+    })
+    expect(
+      screen.getByRole("cell", { name: "2–6CPU | 2048 of 1024–8192MB" }),
+    ).toBeInTheDocument()
+  })
 })
 
 describe("SandboxTableRow lifecycle actions", () => {
