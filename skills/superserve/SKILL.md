@@ -206,7 +206,9 @@ A sandbox **inherits its VM shape from its template** (with growth ceilings `vcp
 `memoryMaxMib`, it starts at `vcpu` / `memoryMib` and grows with load). If the template has a
 `sizeRange` (`size_range`), `create()` can pick a fixed `vcpu` / `memoryMib` (`memory_mib`)
 from the template's values up to `sizeRange.vcpuMax` / `sizeRange.memoryMaxMib` (memory in
-2 MiB steps from the minimum); a chosen size never grows;
+2 MiB steps from the minimum); a chosen size stays fixed unless `create()` also passes
+`vcpuMax` / `memoryMaxMib` (`vcpu_max` / `memory_max_mib`), a ceiling within the same range
+it grows to under load and shrinks back from;
 otherwise boot from (or build) a different template. With `fromSnapshot`, `vcpu` works within
 the CPU range the snapshot recorded from its template, and `memoryMib` for snapshots of
 sandboxes created with a chosen memory size. There is no `disk` argument. The default template `superserve/base` (`ubuntu:24.04`) is **2 vCPU · 4096 MiB
