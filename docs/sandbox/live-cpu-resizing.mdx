@@ -51,34 +51,34 @@ You can combine it with [live memory resizing](/sandbox/live-memory-resizing) on
 
 ## Choose a range per sandbox
 
-On a template with a [size range](/sandbox/size), a sandbox can pick its own starting vCPUs and the most it can grow to. Pass `vcpu_max` with `vcpu` when you create the sandbox, or when you create one from a snapshot:
+On a template with a [size range](/sandbox/size), like the `my-env` template built there (1–4 vCPUs, 2048–8192 MiB), a sandbox can pick its own starting vCPUs and the most it can grow to. Pass `vcpu_max` with `vcpu` when you create the sandbox, or when you create one from a snapshot:
 
 <CodeGroup>
 
 ```typescript TypeScript
 const sandbox = await Sandbox.create({
   name: "build",
-  fromTemplate: "my-sized-env",
+  fromTemplate: "my-env",
   vcpu: 2,
-  vcpuMax: 6,
+  vcpuMax: 4,
 })
 ```
 
 ```python Python
 sandbox = Sandbox.create(
-    name="build", from_template="my-sized-env", vcpu=2, vcpu_max=6
+    name="build", from_template="my-env", vcpu=2, vcpu_max=4
 )
 ```
 
 ```bash CLI
-superserve sandbox create --name build --template my-sized-env \
-  --vcpu 2 --vcpu-max 6
+superserve sandbox create --name build --template my-env \
+  --vcpu 2 --vcpu-max 4
 ```
 
 ```bash REST
 curl -X POST https://api.superserve.ai/sandboxes \
   -H "X-API-Key: $SUPERSERVE_API_KEY" -H "Content-Type: application/json" \
-  -d '{"name": "build", "from_template": "my-sized-env", "vcpu": 2, "vcpu_max": 6}'
+  -d '{"name": "build", "from_template": "my-env", "vcpu": 2, "vcpu_max": 4}'
 ```
 
 </CodeGroup>
