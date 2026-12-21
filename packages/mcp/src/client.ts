@@ -145,6 +145,10 @@ export interface CreateInput {
   vcpu?: number
   /** Fixed memory within the source's memory range. */
   memoryMib?: number
+  /** Ceiling `vcpu` may grow to under load; omit to keep it fixed. */
+  vcpuMax?: number
+  /** Ceiling `memoryMib` may grow to under pressure; omit to keep it fixed. */
+  memoryMaxMib?: number
   timeoutSeconds?: number
   /** Pause the sandbox after this many seconds with no activity. */
   idleTimeoutSeconds?: number
@@ -343,6 +347,8 @@ export function createSdkClient(config: ClientConfig): SandboxClient {
         fromSnapshot: input.fromSnapshot,
         vcpu: input.vcpu,
         memoryMib: input.memoryMib,
+        vcpuMax: input.vcpuMax,
+        memoryMaxMib: input.memoryMaxMib,
         timeoutSeconds: input.timeoutSeconds,
         idleTimeoutSeconds: input.idleTimeoutSeconds,
         autoDeleteSeconds: input.autoDeleteSeconds,

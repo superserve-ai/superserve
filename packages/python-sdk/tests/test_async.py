@@ -578,6 +578,43 @@ class TestAsyncCreateFromTemplate:
             finally:
                 await sbx._close_http_client()
 
+    async def test_sends_growth_ceilings(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                return_value=httpx.Response(200, json=_raw())
+            )
+            sbx = await AsyncSandbox.create(
+                name="b",
+                from_template="my-env",
+                vcpu=2,
+                vcpu_max=6,
+                memory_mib=2048,
+                memory_max_mib=8192,
+            )
+            try:
+                body = json.loads(route.calls.last.request.content)
+                assert body["vcpu_max"] == 6
+                assert body["memory_max_mib"] == 8192
+            finally:
+                await sbx._close_http_client()
+
+    async def test_sends_growth_ceiling_on_fork(self) -> None:
+        with respx.mock() as router:
+            route = router.post(f"{API}/sandboxes").mock(
+                return_value=httpx.Response(200, json=_raw())
+            )
+            sbx = await AsyncSandbox.create(
+                name="b", from_snapshot="snap-abc", vcpu=2, vcpu_max=4
+            )
+            try:
+                body = json.loads(route.calls.last.request.content)
+                assert body["from_snapshot"] == "snap-abc"
+                assert body["vcpu"] == 2
+                assert body["vcpu_max"] == 4
+                assert "memory_max_mib" not in body
+            finally:
+                await sbx._close_http_client()
+
     async def test_omits_size_when_unset(self) -> None:
         with respx.mock() as router:
             route = router.post(f"{API}/sandboxes").mock(
@@ -588,6 +625,8 @@ class TestAsyncCreateFromTemplate:
                 body = json.loads(route.calls.last.request.content)
                 assert "vcpu" not in body
                 assert "memory_mib" not in body
+                assert "vcpu_max" not in body
+                assert "memory_max_mib" not in body
             finally:
                 await sbx._close_http_client()
 

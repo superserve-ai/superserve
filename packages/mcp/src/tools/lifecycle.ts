@@ -46,6 +46,8 @@ interface CreateArgs {
   from_snapshot?: string
   vcpu?: number
   memory_mib?: number
+  vcpu_max?: number
+  memory_max_mib?: number
   timeout_seconds?: number
   idle_timeout_seconds?: number
   auto_delete_seconds?: number
@@ -159,7 +161,7 @@ export function registerLifecycleTools(
             "Fixed vCPU count for this sandbox, both ends of the range included and within the plan's limits. " +
               "With from_template: within the template's size range (vcpu to sizeRange.vcpuMax in sandbox_template_list). " +
               "With from_snapshot: within the CPU range the snapshot recorded from its template. The count stays " +
-              "fixed for the sandbox's life. Omit for the source's default CPU. If a template was " +
+              "fixed for the sandbox's life unless vcpu_max is set. Omit for the source's default CPU. If a template was " +
               "built before custom sizes were available, rebuild it (or omit vcpu and memory_mib).",
           ),
         memory_mib: z
@@ -173,8 +175,29 @@ export function registerLifecycleTools(
               "for memory (memory_mib to sizeRange.memoryMaxMib). With from_snapshot: a snapshot of a sandbox created with a fixed " +
               "memory_mib. Must be within that range in 2 MiB steps from its minimum, and within the plan's " +
               "limits. Stays fixed for the " +
-              "sandbox's life. Omit for the source's default memory. If a template was built before " +
+              "sandbox's life unless memory_max_mib is set. Omit for the source's default memory. If a template was built before " +
               "custom sizes were available, rebuild it (or omit vcpu and memory_mib).",
+          ),
+        vcpu_max: z
+          .number()
+          .int()
+          .min(1)
+          .max(32)
+          .optional()
+          .describe(
+            "Let the chosen vcpu grow under load up to this many vCPUs and shrink back when idle. Requires " +
+              "vcpu; must be at least vcpu and within the same template or snapshot range. Omit to keep vcpu fixed.",
+          ),
+        memory_max_mib: z
+          .number()
+          .int()
+          .min(256)
+          .max(131072)
+          .optional()
+          .describe(
+            "Let the chosen memory_mib grow under memory pressure up to this size in MiB and shrink back. " +
+              "Requires memory_mib; must be at least memory_mib and within the same template or snapshot " +
+              "range in 2 MiB steps. Omit to keep memory_mib fixed.",
           ),
         timeout_seconds: z
           .number()
@@ -261,6 +284,8 @@ export function registerLifecycleTools(
       from_snapshot,
       vcpu,
       memory_mib,
+      vcpu_max,
+      memory_max_mib,
       timeout_seconds,
       idle_timeout_seconds,
       auto_delete_seconds,
@@ -278,6 +303,8 @@ export function registerLifecycleTools(
           fromSnapshot: from_snapshot,
           vcpu,
           memoryMib: memory_mib,
+          vcpuMax: vcpu_max,
+          memoryMaxMib: memory_max_mib,
           timeoutSeconds: timeout_seconds,
           idleTimeoutSeconds: idle_timeout_seconds,
           autoDeleteSeconds: auto_delete_seconds,

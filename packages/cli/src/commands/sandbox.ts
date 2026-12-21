@@ -137,10 +137,10 @@ function secondsOrNone(
   return input === "none" ? null : seconds(input, flag, range)
 }
 
-function memoryMib(input: string): number {
-  const mib = parseMib(input, "--memory")
+function memoryMib(input: string, flag = "--memory"): number {
+  const mib = parseMib(input, flag)
   if (mib < 256 || mib > 131_072) {
-    throw usageError("--memory must be between 256M and 128G.")
+    throw usageError(`${flag} must be between 256M and 128G.`)
   }
   return mib
 }
@@ -322,6 +322,14 @@ export function register(program: Command): void {
       "Fixed memory in MiB or with a unit, e.g. 6G, within the template's or snapshot's memory range in 2 MiB steps (default: the source's)",
     )
     .option(
+      "--vcpu-max <n>",
+      "Let --vcpu grow under load up to this many vCPUs, within the same range (default: fixed)",
+    )
+    .option(
+      "--memory-max <size>",
+      "Let --memory grow under pressure up to this size, e.g. 16G, within the same range (default: fixed)",
+    )
+    .option(
       "--timeout <duration>",
       "Auto-pause after this long active, e.g. 30m (max 7d)",
     )
@@ -365,6 +373,7 @@ Examples:
   superserve sandbox create --timeout 30m --auto-delete 7d -m env=ci
   superserve sandbox create --idle-timeout 10m           # pause after 10m with no activity
   superserve sandbox create -t my-env --vcpu 4 --memory 8G   # pick a size in the template's range
+  superserve sandbox create -t my-env --vcpu 2 --vcpu-max 8   # start at 2 vCPUs, grow up to 8 under load
   superserve sandbox create -s OPENAI_API_KEY=openai-prod --allow-out api.openai.com --deny-out 0.0.0.0/0
   superserve sandbox create --snapshot <snapshot-id>      # fork a snapshot
   superserve sandbox create --snapshot <snapshot-id> --vcpu 4   # fork at a different size in its range`,
@@ -376,6 +385,8 @@ Examples:
         snapshot?: string
         vcpu?: string
         memory?: string
+        vcpuMax?: string
+        memoryMax?: string
         timeout?: string
         idleTimeout?: string
         autoDelete?: string
@@ -388,6 +399,12 @@ Examples:
       }) => {
         if (opts.template && opts.snapshot) {
           throw usageError("Use either --template or --snapshot, not both.")
+        }
+        if (opts.vcpuMax !== undefined && opts.vcpu === undefined) {
+          throw usageError("--vcpu-max requires --vcpu.")
+        }
+        if (opts.memoryMax !== undefined && opts.memory === undefined) {
+          throw usageError("--memory-max requires --memory.")
         }
         if (opts.snapshot && !isUuid(opts.snapshot)) {
           throw usageError(
@@ -417,6 +434,14 @@ Examples:
               : parseInteger(opts.vcpu, "--vcpu", { min: 1, max: 32 }),
           memory_mib:
             opts.memory === undefined ? undefined : memoryMib(opts.memory),
+          vcpu_max:
+            opts.vcpuMax === undefined
+              ? undefined
+              : parseInteger(opts.vcpuMax, "--vcpu-max", { min: 1, max: 32 }),
+          memory_max_mib:
+            opts.memoryMax === undefined
+              ? undefined
+              : memoryMib(opts.memoryMax, "--memory-max"),
           timeout_seconds:
             opts.timeout === undefined
               ? undefined
