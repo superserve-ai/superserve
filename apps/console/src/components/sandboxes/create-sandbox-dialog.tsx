@@ -30,6 +30,8 @@ import { createPortal, flushSync } from "react-dom"
 import { CornerBrackets } from "@/components/corner-brackets"
 import {
   chosenSizeLine,
+  keepMax,
+  type SizeMax,
   SizeSection,
   type SizeSource,
   snapshotSource,
@@ -46,6 +48,7 @@ import { SANDBOX_EVENTS } from "@/lib/posthog/events"
 import { isSystemTemplate } from "@/lib/templates/is-system-template"
 
 const DEFAULT_TEMPLATE = "superserve/base"
+const NO_MAX: SizeMax = { vcpu: null, memoryMib: null }
 
 export function generateSandboxName() {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -295,6 +298,9 @@ interface FormState {
   /** Chosen size (null = the source's default); only sent within its range. */
   vcpu?: number | null
   memoryMib?: number | null
+  /** Ceilings the chosen size may grow to; the server checks the range. */
+  vcpuMax?: number | null
+  memoryMaxMib?: number | null
   /** The selected template's or snapshot's size and choosable ranges. */
   size?: SizeSource
 }
@@ -338,6 +344,18 @@ function inRange(n: number, label: string, min: number, max: number): number {
   return n
 }
 
+function growthCeiling(
+  max: number | null | undefined,
+  start: number | undefined,
+  label: string,
+): number | undefined {
+  if (max == null) return undefined
+  if (start === undefined)
+    throw new Error(`Max ${label} requires a ${label} size.`)
+  if (max < start) throw new Error(`Max ${label} must be at least ${label}.`)
+  return max > start ? max : undefined
+}
+
 /**
  * Build the CreateSandboxRequest payload from the dialog's form state.
  *
@@ -365,6 +383,8 @@ function inRange(n: number, label: string, min: number, max: number): number {
  *  - `vcpu` / `memory_mib` are only included when chosen (non-null) and the
  *    source's `size` has a range for that dimension, validated to the range
  *    (memory in 2 MiB steps from the minimum). The default sends nothing.
+ *  - `vcpu_max` / `memory_max_mib` need their start size and must be at least
+ *    it; one equal to it is fixed and not sent.
  *  - `preview_access` is always explicit so new console sandboxes use the
  *    published-port model instead of the compatibility-only legacy mode.
  */
@@ -431,6 +451,8 @@ export function buildCreateSandboxRequest(
       `Memory must be ${memoryRange.min} MiB plus a multiple of 2 MiB.`,
     )
   }
+  const vcpuMax = growthCeiling(state.vcpuMax, vcpu, "vCPU")
+  const memoryMaxMib = growthCeiling(state.memoryMaxMib, memoryMib, "Memory")
 
   return {
     name: state.name.trim(),
@@ -442,6 +464,8 @@ export function buildCreateSandboxRequest(
         : {}),
     ...(vcpu !== undefined ? { vcpu } : {}),
     ...(memoryMib !== undefined ? { memory_mib: memoryMib } : {}),
+    ...(vcpuMax !== undefined ? { vcpu_max: vcpuMax } : {}),
+    ...(memoryMaxMib !== undefined ? { memory_max_mib: memoryMaxMib } : {}),
     ...(timeoutSeconds !== undefined
       ? { timeout_seconds: timeoutSeconds }
       : {}),
@@ -525,6 +549,7 @@ export function CreateSandboxDialog({
   // Chosen size; both null means the template's default.
   const [vcpu, setVcpu] = useState<number | null>(null)
   const [memoryMib, setMemoryMib] = useState<number | null>(null)
+  const [sizeMax, setSizeMax] = useState<SizeMax>(NO_MAX)
 
   useLayoutEffect(() => {
     if (open) {
@@ -605,7 +630,8 @@ export function CreateSandboxDialog({
   const sizeSource = fromSnapshot
     ? selectedSnapshot && snapshotSource(selectedSnapshot.resources)
     : selectedTemplate && templateSource(selectedTemplate)
-  const size = sizeSource && chosenSizeLine(sizeSource, vcpu, memoryMib)
+  const size =
+    sizeSource && chosenSizeLine(sizeSource, vcpu, memoryMib, sizeMax)
   // A new source starts at its default size.
   const changeSource =
     <T,>(set: (v: T) => void) =>
@@ -613,6 +639,7 @@ export function CreateSandboxDialog({
       set(v)
       setVcpu(null)
       setMemoryMib(null)
+      setSizeMax(NO_MAX)
     }
 
   const createMutation = useCreateSandbox()
@@ -637,6 +664,7 @@ export function CreateSandboxDialog({
     setSource(initialSnapshotId ? "snapshot" : "template")
     setVcpu(null)
     setMemoryMib(null)
+    setSizeMax(NO_MAX)
   }
 
   const handleCreate = () => {
@@ -665,6 +693,8 @@ export function CreateSandboxDialog({
         snapshotId: fromSnapshot ? snapshotId : undefined,
         vcpu,
         memoryMib,
+        vcpuMax: sizeMax.vcpu,
+        memoryMaxMib: sizeMax.memoryMib,
         size: sizeSource,
       })
     } catch (e) {
@@ -691,6 +721,8 @@ export function CreateSandboxDialog({
       from_snapshot: !!payload.from_snapshot,
       has_vcpu: payload.vcpu !== undefined,
       has_memory_mib: payload.memory_mib !== undefined,
+      has_vcpu_max: payload.vcpu_max !== undefined,
+      has_memory_max_mib: payload.memory_max_mib !== undefined,
       preview_access: payload.preview_access,
     })
 
@@ -851,10 +883,16 @@ export function CreateSandboxDialog({
                   source={sizeSource}
                   vcpu={vcpu}
                   memoryMib={memoryMib}
+                  max={sizeMax}
                   onChange={(v, m) => {
                     setVcpu(v)
                     setMemoryMib(m)
+                    setSizeMax({
+                      vcpu: keepMax(sizeMax.vcpu, v),
+                      memoryMib: keepMax(sizeMax.memoryMib, m),
+                    })
                   }}
+                  onMaxChange={setSizeMax}
                 />
               )}
 

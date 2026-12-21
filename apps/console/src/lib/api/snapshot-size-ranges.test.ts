@@ -50,6 +50,22 @@ describe("snapshotSizeRanges", () => {
         memory_range_mib: { min: 1024, max: 4096 },
       },
     ],
+    [
+      "sized source with a growth ceiling",
+      row({
+        vcpu_max: 3,
+        fixed_cpu_image_min_vcpus: 1,
+        fixed_cpu_image_vcpus: 4,
+        memory_max_mib: 3072,
+        memory_shrink_after_seconds: 300,
+        fixed_memory_image_boot_mib: 1024,
+        fixed_memory_image_max_mib: 4096,
+      }),
+      {
+        vcpu_range: { min: 1, max: 4 },
+        memory_range_mib: { min: 1024, max: 4096 },
+      },
+    ],
     ["fixed-size template source", row({}), {}],
     [
       "older sized row without a recorded CPU minimum",
@@ -57,9 +73,9 @@ describe("snapshotSizeRanges", () => {
       {},
     ],
     [
-      "memory image on a growable row",
+      "memory image with a ceiling outside it",
       row({
-        memory_max_mib: 4096,
+        memory_max_mib: 8192,
         fixed_memory_image_boot_mib: 1024,
         fixed_memory_image_max_mib: 4096,
       }),
