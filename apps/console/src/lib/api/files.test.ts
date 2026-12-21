@@ -244,6 +244,53 @@ describe("downloadWithLimit", () => {
     ).rejects.toMatchObject({ name: "DownloadError", status: 404 })
   })
 
+  const zipUrl = "https://boxd-sbx-1.example/files?path=%2Fproject&format=zip"
+
+  it("keeps the server's specific ZIP rejection and offers a fallback for an empty 413", async () => {
+    const message = "This folder contains more than 100,000 files and folders."
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse({ error: message }, 413))
+      .mockResolvedValueOnce(new Response(null, { status: 413 }))
+
+    await expect(
+      downloadWithLimit(zipUrl, { isDirectory: true }),
+    ).rejects.toMatchObject({ status: 413, message })
+    await expect(
+      downloadWithLimit(zipUrl, { isDirectory: true }),
+    ).rejects.toThrow(/smaller folder/)
+  })
+
+  it("rejects partial ZIPs after HTTP 200 without mislabeling regular file errors", async () => {
+    const failure = new DOMException("Connection closed", "AbortError")
+    fetchSpy.mockImplementation(() => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([80, 75]))
+        },
+        pull(controller) {
+          controller.error(failure)
+        },
+      })
+      return new Response(body)
+    })
+
+    await expect(
+      downloadWithLimit(zipUrl, { isDirectory: true }),
+    ).rejects.toThrow(
+      /ZIP download interrupted.*may exceed the 2 GiB limit.*smaller folder/,
+    )
+    await expect(
+      downloadWithLimit(zipUrl, { isDirectory: false }),
+    ).rejects.toBe(failure)
+  })
+
+  it("offers folder-specific guidance when the browser hits its own size limit", async () => {
+    fetchSpy.mockResolvedValue(streamResponse([new Uint8Array(7)]))
+    await expect(
+      downloadWithLimit(zipUrl, { isDirectory: true, maxBytes: 6 }),
+    ).rejects.toThrow(/exceeds the download limit of 6 bytes.*smaller folder/)
+  })
+
   it("aborts the fetch when the caller's signal aborts", async () => {
     const ac = new AbortController()
     let fetchSignal: AbortSignal | undefined

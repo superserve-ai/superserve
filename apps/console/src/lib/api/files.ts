@@ -134,6 +134,8 @@ const DEFAULT_MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 const DEFAULT_TOTAL_TIMEOUT_MS = 300_000
 /** Abort if no chunk arrives within this window (stalled stream). */
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
+const FOLDER_DOWNLOAD_HINT =
+  "Download a smaller folder or create an archive inside the sandbox."
 
 /**
  * A non-OK HTTP response from a bounded download. Carries the status so callers
@@ -151,6 +153,8 @@ export class DownloadError extends Error {
 export interface DownloadWithLimitOptions {
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** The file browser also sends format=zip for ordinary files. */
+  isDirectory?: boolean
   /** Reject once the streamed body exceeds this many bytes. */
   maxBytes?: number
   /** Hard ceiling on total elapsed time before aborting. */
@@ -166,8 +170,8 @@ export interface DownloadWithLimitOptions {
  * idle time, and stays cancellable via `opts.signal` so a navigated-away or
  * unmounted caller stops consuming memory and network.
  *
- * Throws a clear `Error` on cap breach ("Download exceeds the maximum size") or
- * timeout ("Download timed out"), a `DownloadError` (with `.status`) on a non-OK
+ * Throws a clear `Error` on cap breach, timeout, or interrupted folder
+ * download, a `DownloadError` (with `.status`) on a non-OK
  * response, and the underlying `AbortError` on caller-driven abort.
  */
 export async function downloadWithLimit(
@@ -220,7 +224,11 @@ export async function downloadWithLimit(
       signal: controller.signal,
     })
     if (!res.ok) {
-      const detail = await errorMessage(res, `Download failed (${res.status})`)
+      const fallback =
+        opts.isDirectory && res.status === 413
+          ? `This folder exceeds a ZIP download limit. ${FOLDER_DOWNLOAD_HINT}`
+          : `Download failed (${res.status})`
+      const detail = await errorMessage(res, fallback)
       throw new DownloadError(detail, res.status)
     }
 
@@ -229,14 +237,34 @@ export async function downloadWithLimit(
     let total = 0
     resetIdleTimer()
     for (;;) {
-      const { done, value } = await reader.read()
+      let result: ReadableStreamReadResult<Uint8Array>
+      try {
+        result = await reader.read()
+      } catch (err) {
+        // After HTTP 200, a ZIP limit and a lost connection both break the
+        // stream. Never save the chunks collected before the interruption.
+        if (!opts.isDirectory || controller.signal.aborted) throw err
+        throw new Error(
+          `ZIP download interrupted. The archive may exceed the 2 GiB limit. ${FOLDER_DOWNLOAD_HINT}`,
+          { cause: err },
+        )
+      }
+      const { done, value } = result
       if (done) break
       if (value) {
         total += value.byteLength
         if (total > maxBytes) {
           await reader.cancel()
           clearTimers()
-          throw new Error("Download exceeds the maximum size")
+          const limit =
+            maxBytes === DEFAULT_MAX_DOWNLOAD_BYTES
+              ? "2 GiB"
+              : `${maxBytes} bytes`
+          throw new Error(
+            opts.isDirectory
+              ? `The ZIP exceeds the download limit of ${limit}. ${FOLDER_DOWNLOAD_HINT}`
+              : "Download exceeds the maximum size",
+          )
         }
         chunks.push(value)
       }
