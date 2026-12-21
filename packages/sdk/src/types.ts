@@ -244,16 +244,30 @@ export interface SandboxCreateOptions extends ConnectionOptions {
   /**
    * Fixed vCPU count for this sandbox, within the template's CPU range or
    * the range a snapshot records, both ends included. Fixed for the
-   * sandbox's life. Omit to inherit the source's CPU configuration.
+   * sandbox's life unless `vcpuMax` is set. Omit to inherit the source's CPU
+   * configuration.
    */
   vcpu?: number
   /**
    * Fixed RAM size in MiB for this sandbox, within the source's memory range
    * in 2 MiB steps from its minimum. Needs a template built with a memory
    * range, or a snapshot of a sandbox created with a fixed RAM size. Fixed for
-   * the sandbox's life. Omit to inherit the source's memory configuration.
+   * the sandbox's life unless `memoryMaxMib` is set. Omit to inherit the
+   * source's memory configuration.
    */
   memoryMib?: number
+  /**
+   * Let the chosen `vcpu` grow under load up to this many vCPUs and shrink
+   * back when idle. Requires `vcpu`; at least `vcpu` and within the same
+   * source range. Omit to keep `vcpu` fixed.
+   */
+  vcpuMax?: number
+  /**
+   * Let the chosen `memoryMib` grow under memory pressure up to this size and
+   * shrink back. Requires `memoryMib`; at least `memoryMib` and within the
+   * same source range in 2 MiB steps. Omit to keep `memoryMib` fixed.
+   */
+  memoryMaxMib?: number
   timeoutSeconds?: number
   /**
    * Pause the sandbox after this many seconds with no activity (60 to

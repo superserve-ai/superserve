@@ -1618,6 +1618,53 @@ describe("Sandbox.create fromTemplate / fromSnapshot", () => {
     const body = JSON.parse(init.body as string)
     expect(body).not.toHaveProperty("vcpu")
     expect(body).not.toHaveProperty("memory_mib")
+    expect(body).not.toHaveProperty("vcpu_max")
+    expect(body).not.toHaveProperty("memory_max_mib")
+  })
+
+  it("sends growth ceilings with a chosen size", async () => {
+    const mock = vi.fn(async () => jsonResponse(baseSandbox))
+    vi.stubGlobal("fetch", mock)
+
+    await Sandbox.create({
+      ...commonOpts,
+      name: "my-sandbox",
+      fromTemplate: "my-env",
+      vcpu: 2,
+      vcpuMax: 6,
+      memoryMib: 2048,
+      memoryMaxMib: 8192,
+    })
+
+    const [, init] = mock.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      vcpu: 2,
+      vcpu_max: 6,
+      memory_mib: 2048,
+      memory_max_mib: 8192,
+    })
+  })
+
+  it("sends growth ceilings on a fork", async () => {
+    const mock = vi.fn(async () => jsonResponse(baseSandbox))
+    vi.stubGlobal("fetch", mock)
+
+    await Sandbox.create({
+      ...commonOpts,
+      name: "fork",
+      fromSnapshot: { id: "snap-abc" },
+      vcpu: 2,
+      vcpuMax: 4,
+    })
+
+    const [, init] = mock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(init.body as string)
+    expect(body).toMatchObject({
+      from_snapshot: "snap-abc",
+      vcpu: 2,
+      vcpu_max: 4,
+    })
+    expect(body).not.toHaveProperty("memory_max_mib")
   })
 })
 

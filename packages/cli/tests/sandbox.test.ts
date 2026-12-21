@@ -107,6 +107,38 @@ describe("sandbox", () => {
     })
   })
 
+  test("create sends growth ceilings, also with --snapshot", async () => {
+    for (const source of [
+      ["-t", "my-env"],
+      ["--snapshot", SANDBOX_ID],
+    ]) {
+      const r = await runCli(
+        [
+          "sandbox",
+          "create",
+          "--json",
+          ...source,
+          "--vcpu",
+          "2",
+          "--vcpu-max",
+          "8",
+          "--memory",
+          "2G",
+          "--memory-max",
+          "16G",
+        ],
+        { fetch: () => json(sandbox(), 201) },
+      )
+      expect(r.exitCode).toBe(0)
+      expect(r.requests[0].json()).toMatchObject({
+        vcpu: 2,
+        vcpu_max: 8,
+        memory_mib: 2048,
+        memory_max_mib: 16384,
+      })
+    }
+  })
+
   test("create rejects bad input before sending", async () => {
     for (const args of [
       ["--template", "t", "--snapshot", SANDBOX_ID],
@@ -119,6 +151,10 @@ describe("sandbox", () => {
       ["--vcpu", "1.5"],
       ["--memory", "128M"],
       ["--memory", "2X"],
+      ["--vcpu-max", "4"],
+      ["--memory-max", "8G"],
+      ["--vcpu", "2", "--vcpu-max", "33"],
+      ["--memory", "2G", "--memory-max", "2X"],
     ]) {
       const r = await runCli(["sandbox", "create", ...args])
       expect(r.exitCode).toBe(2)
