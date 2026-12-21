@@ -4,9 +4,9 @@ sidebarTitle: Custom size
 description: "Fix a sandbox's vCPU and memory at create, within its template's size range."
 ---
 
-By default, a sandbox gets its template's size. If the template has a size range, you can instead choose `vcpu` and/or `memoryMib` within it when you create the sandbox, and the sandbox stays at that size. One template can then serve a small sandbox for a quick script and a large one for a build.
+By default, a sandbox gets its template's size. If the template has a size range, you can instead choose `vcpu` and/or `memoryMib` within it when you create the sandbox, and the sandbox stays at that size unless you also give it a ceiling to grow to. One template can then serve a small sandbox for a quick script and a large one for a build.
 
-A size range is not the same as growth. A size range lets each sandbox pick its size once, at create. Growth (`vcpuMax` / `memoryMaxMib`) lets a running sandbox grow with load; see [Memory resizing](/sandbox/live-memory-resizing) and [CPU resizing](/sandbox/live-cpu-resizing).
+A size range is not the same as growth. A size range lets each sandbox pick its size once, at create. Growth (`vcpuMax` / `memoryMaxMib`) lets a running sandbox grow with load, on the template or for one sandbox; see [Memory resizing](/sandbox/live-memory-resizing) and [CPU resizing](/sandbox/live-cpu-resizing).
 
 ## Build a template with a size range
 
@@ -52,7 +52,7 @@ With the [MCP server](/integrations/mcp), pass `size_range` to `sandbox_template
 
 The maximums follow the same rules as growth: greater than the base, at most 4 times it, within your plan's limits, and for memory a multiple of 128 MiB above `memoryMib`. A vCPU maximum is at most 32.
 
-Sandboxes that don't choose a size get the template's base size. To also let those sandboxes grow with load, set `vcpuMax` / `memoryMaxMib` on the template too, equal to the size range's maximum. A sandbox that chooses a size never grows.
+Sandboxes that don't choose a size get the template's base size. To also let those sandboxes grow with load, set `vcpuMax` / `memoryMaxMib` on the template too, equal to the size range's maximum. A sandbox that chooses a size stays fixed unless it also sets its own `vcpuMax` / `memoryMaxMib`; see [Choose a range per sandbox](/sandbox/live-cpu-resizing#choose-a-range-per-sandbox).
 
 The template reports its range:
 

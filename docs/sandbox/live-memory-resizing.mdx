@@ -47,6 +47,44 @@ With the [MCP server](/integrations/mcp), pass `memory_max_mib` to `sandbox_temp
 
 See [Growing memory](/templates/build-spec#growing-memory) for the values `memoryMaxMib` accepts. Templates without it keep a fixed size.
 
+## Choose a range per sandbox
+
+On a template with a [size range](/sandbox/size), like the `my-env` template built there (1–4 vCPUs, 2048–8192 MiB), a sandbox can pick its own starting memory and the most it can grow to. Pass `memory_max_mib` with `memory_mib` when you create the sandbox, or when you create one from a snapshot:
+
+<CodeGroup>
+
+```typescript TypeScript
+const sandbox = await Sandbox.create({
+  name: "build",
+  fromTemplate: "my-env",
+  memoryMib: 4096,
+  memoryMaxMib: 8192,
+})
+```
+
+```python Python
+sandbox = Sandbox.create(
+    name="build", from_template="my-env", memory_mib=4096, memory_max_mib=8192
+)
+```
+
+```bash CLI
+superserve sandbox create --name build --template my-env \
+  --memory 4G --memory-max 8G
+```
+
+```bash REST
+curl -X POST https://api.superserve.ai/sandboxes \
+  -H "X-API-Key: $SUPERSERVE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "build", "from_template": "my-env", "memory_mib": 4096, "memory_max_mib": 8192}'
+```
+
+</CodeGroup>
+
+With the [MCP server](/integrations/mcp), pass `memory_mib` and `memory_max_mib` to `sandbox_create`.
+
+`memoryMaxMib` / `memory_max_mib` must be at least `memory_mib`, within the template's range (2 MiB steps) and your plan's memory limit. The sandbox starts at `memory_mib`, grows under pressure, and shrinks back after the template's [shrink delay](#shrink-timing). Without it, `memory_mib` stays fixed. Sandboxes created from a snapshot of a growing sandbox keep its range unless they pick a new `memory_mib`.
+
 ## How it works
 
 It's automatic: no API calls, no restarts, and no changes to your code.
