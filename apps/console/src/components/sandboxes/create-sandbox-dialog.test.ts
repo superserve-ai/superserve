@@ -107,6 +107,47 @@ describe("buildCreateSandboxRequest size", () => {
     expect(req).not.toHaveProperty("memory_mib")
   })
 
+  it("sends a growth ceiling above the chosen size, and drops one equal to it", () => {
+    const base = {
+      ...emptyState,
+      name: "x",
+      templateRef: "my-env",
+      size: ranged,
+      vcpu: 2,
+      memoryMib: 4096,
+    }
+    expect(
+      buildCreateSandboxRequest({ ...base, vcpuMax: 4, memoryMaxMib: 8192 }),
+    ).toMatchObject({
+      vcpu: 2,
+      vcpu_max: 4,
+      memory_mib: 4096,
+      memory_max_mib: 8192,
+    })
+    const fixed = buildCreateSandboxRequest({ ...base, vcpuMax: 2 })
+    expect(fixed).not.toHaveProperty("vcpu_max")
+    expect(fixed).not.toHaveProperty("memory_max_mib")
+  })
+
+  it("rejects a ceiling without its size or below it", () => {
+    for (const pick of [
+      { vcpu: null, vcpuMax: 4 },
+      { memoryMib: null, memoryMaxMib: 8192 },
+      { vcpu: 3, vcpuMax: 2 },
+      { memoryMib: 4096, memoryMaxMib: 2048 },
+    ]) {
+      expect(() =>
+        buildCreateSandboxRequest({
+          ...emptyState,
+          name: "x",
+          templateRef: "my-env",
+          size: ranged,
+          ...pick,
+        }),
+      ).toThrow(/Max/)
+    }
+  })
+
   it("rejects a pick outside the range or off the 2 MiB grid", () => {
     for (const pick of [
       { vcpu: 5 },
@@ -139,6 +180,9 @@ describe("size helpers", () => {
       "1 vCPU · 1 GB · can grow to 4 vCPU · 4 GB",
     )
     expect(chosenSizeLine(templateSource(t), 2, 3072)).toBe("2 vCPU · 3 GB")
+    expect(
+      chosenSizeLine(templateSource(t), 2, 3072, { vcpu: 4, memoryMib: null }),
+    ).toBe("2 vCPU · 3 GB · can grow to 4 vCPU")
     expect(
       chosenSizeLine(
         templateSource({ ...t, memory_max_mib: undefined }),

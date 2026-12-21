@@ -89,6 +89,36 @@ describe("Create Sandbox size", () => {
     expect(create()).toMatchObject({ vcpu: 2, memory_mib: 4096 })
   })
 
+  it("sends a max only once raised above the chosen size", () => {
+    open("ranged-env")
+    choose()
+    const maxCpu = screen.getByRole("spinbutton", { name: "Max vCPU" })
+    expect(maxCpu).toHaveAttribute("aria-valuetext", "Fixed")
+    expect(maxCpu).toHaveAttribute("aria-valuemax", "4")
+    fireEvent.keyDown(maxCpu, { key: "End" })
+    fireEvent.keyDown(screen.getByRole("spinbutton", { name: "Max memory" }), {
+      key: "End",
+    })
+    expect(summary()).toBe("1 vCPU · 1 GB · can grow to 4 vCPU · 4 GB")
+    expect(create()).toMatchObject({
+      vcpu: 1,
+      vcpu_max: 4,
+      memory_mib: 1024,
+      memory_max_mib: 4096,
+    })
+  })
+
+  it("drops a max the chosen size moves past", () => {
+    open("ranged-env")
+    choose()
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max vCPU" }))
+    fireEvent.click(screen.getByRole("button", { name: "Increase vCPU" }))
+    expect(
+      screen.getByRole("spinbutton", { name: "Max vCPU" }),
+    ).toHaveAttribute("aria-valuetext", "Fixed")
+    expect(create()).not.toHaveProperty("vcpu_max")
+  })
+
   it("sends nothing after Use default", () => {
     open("ranged-env")
     choose()
@@ -234,6 +264,24 @@ describe("Create Sandbox size from a snapshot", () => {
     expect(mem).toHaveAttribute("aria-valuenow", "2304")
     fireEvent.click(screen.getByRole("button", { name: "Decrease Memory" }))
     expect(create()).toMatchObject({ memory_mib: 2050 })
+  })
+
+  it("keeps a memory max reachable after Memory moves off its grid", () => {
+    snapshots.data = [
+      snapshot(SNAP_A, "warm", {
+        memory_mib: 2050,
+        memory_range_mib: { min: 1024, max: 4096 },
+      }),
+    ]
+    openSnapshot(SNAP_A)
+    choose()
+    const maxMem = screen.getByRole("spinbutton", { name: "Max memory" })
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max memory" }))
+    expect(maxMem).toHaveAttribute("aria-valuenow", "2306")
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Memory" }))
+    fireEvent.click(screen.getByRole("button", { name: "Increase Max memory" }))
+    expect(maxMem).toHaveAttribute("aria-valuenow", "2560")
+    expect(create()).toMatchObject({ memory_mib: 2048, memory_max_mib: 2560 })
   })
 
   it("offers only the vCPU stepper for a CPU-only range, and Use default sends nothing", () => {

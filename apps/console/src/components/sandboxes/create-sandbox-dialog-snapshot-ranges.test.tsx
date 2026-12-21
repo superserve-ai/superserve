@@ -110,6 +110,27 @@ describe("Create Sandbox with snapshots from the console's snapshot list", () =>
     ).toBeInTheDocument()
   })
 
+  it("offers the image range, not the growth ceiling, for a growable sized snapshot", async () => {
+    await openWithRow(
+      dbRow({
+        vcpu_max: 3,
+        memory_max_mib: 3072,
+        memory_shrink_after_seconds: 300,
+        fixed_cpu_image_vcpus: 4,
+        fixed_cpu_image_min_vcpus: 1,
+        fixed_memory_image_boot_mib: 1024,
+        fixed_memory_image_max_mib: 4096,
+      }),
+    )
+    expect(snapshots.data[0].resources).toMatchObject({
+      vcpu_range: { min: 1, max: 4 },
+      memory_range_mib: { min: 1024, max: 4096 },
+    })
+    expect(screen.getByTestId("size-summary").textContent).toBe(
+      "2 vCPU · 2 GB · can grow to 3 vCPU · 3 GB · from snapshot",
+    )
+  })
+
   it("shows no Choose size for a fixed snapshot", async () => {
     await openWithRow(dbRow({}))
     expect(snapshots.data[0].resources).not.toHaveProperty("vcpu_range")
