@@ -85,9 +85,7 @@ curl -X POST https://api.superserve.ai/sandboxes \
 
 With the [MCP server](/integrations/mcp), pass `vcpu` and `vcpu_max` to `sandbox_create`.
 
-`vcpuMax` / `vcpu_max` must be at least `vcpu` and within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. A sandbox created from a snapshot of a growing sandbox keeps its range unless it picks a new `vcpu`.
-
-In the rare case a sandbox has to be restored from a disk backup instead of its saved memory, it comes back at its starting vCPUs and stays there.
+`vcpuMax` / `vcpu_max` must be at least `vcpu`, within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. Sandboxes created from a snapshot of a growing sandbox keep its range unless they pick a new `vcpu`.
 
 ## How it works
 
