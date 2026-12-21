@@ -45,7 +45,7 @@ superserve template create my-growable-env --from python:3.11 \
 
 With the [MCP server](/integrations/mcp), pass `memory_max_mib` to `sandbox_template_create`.
 
-See [Growing memory](/templates/build-spec#growing-memory) for the values `memoryMaxMib` accepts. Templates without it keep a fixed size.
+See [Growing memory](/templates/build-spec#growing-memory) for the values `memoryMaxMib` accepts. Without it, sandboxes keep a fixed size by default; on a template with a size range, a sandbox can still opt in with its own `memoryMaxMib` (see [Choose a range per sandbox](#choose-a-range-per-sandbox)).
 
 ## Choose a range per sandbox
 
@@ -83,7 +83,7 @@ curl -X POST https://api.superserve.ai/sandboxes \
 
 With the [MCP server](/integrations/mcp), pass `memory_mib` and `memory_max_mib` to `sandbox_create`.
 
-`memoryMaxMib` / `memory_max_mib` must be at least `memory_mib`, within the template's range (2 MiB steps) and your plan's memory limit. The sandbox starts at `memory_mib`, grows under pressure, and shrinks back after the template's [shrink delay](#shrink-timing). Without it, `memory_mib` stays fixed. Sandboxes created from a snapshot of a growing sandbox keep its range unless they pick a new `memory_mib`.
+`memoryMaxMib` / `memory_max_mib` must be at least `memory_mib`, within the template's range (2 MiB steps) and your plan's memory limit. The sandbox starts at `memory_mib`, grows under pressure, and shrinks back after the template's [shrink delay](#shrink-timing). Without it, `memory_mib` stays fixed. Sandboxes created from a snapshot of a sandbox that set its own `memory_mib` and `memory_max_mib` keep that range unless they pick a new `memory_mib`. A snapshot of a sandbox that only inherited the template's growth can't take a new `memory_mib`.
 
 ## How it works
 

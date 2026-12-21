@@ -45,7 +45,7 @@ superserve template create my-scaling-env --from python:3.11 \
 
 With the [MCP server](/integrations/mcp), pass `vcpu_max` to `sandbox_template_create`.
 
-`vcpuMax` takes whole vCPUs. It must be greater than `vcpu`, at most 4 times it, at most 32, and within your plan's vCPU limit. See [Growing CPU](/templates/build-spec#growing-cpu). Templates without it keep a fixed vCPU count.
+`vcpuMax` takes whole vCPUs. It must be greater than `vcpu`, at most 4 times it, at most 32, and within your plan's vCPU limit. See [Growing CPU](/templates/build-spec#growing-cpu). Without it, sandboxes keep a fixed vCPU count by default; on a template with a size range, a sandbox can still opt in with its own `vcpuMax` (see [Choose a range per sandbox](#choose-a-range-per-sandbox)).
 
 You can combine it with [live memory resizing](/sandbox/live-memory-resizing) on the same template.
 
