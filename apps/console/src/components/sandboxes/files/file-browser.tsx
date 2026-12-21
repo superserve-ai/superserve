@@ -181,6 +181,7 @@ export function FileBrowser({ sandbox }: FileBrowserProps) {
         {
           headers: { "X-Access-Token": sandbox.access_token },
           signal: controller.signal,
+          isDirectory: entry.is_dir,
         },
       )
       const filename =
@@ -195,7 +196,7 @@ export function FileBrowser({ sandbox }: FileBrowserProps) {
       addToast(`Downloaded ${filename}`, "success")
     } catch (err) {
       // Swallow caller/unmount aborts — not a user-facing failure.
-      if (err instanceof DOMException && err.name === "AbortError") return
+      if (controller.signal.aborted) return
       const message =
         err instanceof DownloadError && err.status === 404
           ? `No file found at "${target}"`
