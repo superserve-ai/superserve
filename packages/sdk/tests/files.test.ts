@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { ValidationError } from "../src/errors.js"
+import {
+  NotFoundError,
+  SandboxError,
+  TimeoutError,
+  ValidationError,
+} from "../src/errors.js"
 import { Files, type FilesDeps } from "../src/files.js"
 
 const sandboxId = "sbx-1"
@@ -293,6 +298,101 @@ describe("Files.readText", () => {
     const files = new Files(deps())
     const out = await files.readText("/app/file.txt")
     expect(out).toBe("héllo world")
+  })
+})
+
+describe("Files download timeout", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  /** Send headers at once, then one byte at each delay. Stalls unless `end`. */
+  function stubBody(delays: number[], end: boolean, status = 200) {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          async start(stream) {
+            init.signal?.addEventListener("abort", () =>
+              stream.error(init.signal?.reason),
+            )
+            for (const delay of delays) {
+              await new Promise((resolve) => setTimeout(resolve, delay))
+              if (init.signal?.aborted) return
+              stream.enqueue(new Uint8Array([120]))
+            }
+            if (end) stream.close()
+          },
+        })
+        return new Response(body, { status })
+      }),
+    )
+  }
+
+  async function settle(call: Promise<unknown>, advanceMs: number) {
+    let outcome: unknown = "pending"
+    call.then(
+      (value) => {
+        outcome = value
+      },
+      (err: unknown) => {
+        outcome = err
+      },
+    )
+    await vi.advanceTimersByTimeAsync(advanceMs)
+    return outcome
+  }
+
+  it.each(["read", "readText", "downloadDir"] as const)(
+    "%s times out when the body stalls",
+    async (method) => {
+      stubBody([10], false)
+      const call = new Files(deps())[method]("/app/out", { timeoutMs: 1000 })
+      const outcome = await settle(call, 1500)
+      expect(outcome).toBeInstanceOf(TimeoutError)
+      expect((outcome as Error).message).toContain("1000ms")
+    },
+  )
+
+  it("applies the default timeout to a stalled body", async () => {
+    stubBody([10], false)
+    const call = new Files(deps()).read("/app/out")
+    expect(await settle(call, 31_000)).toBeInstanceOf(TimeoutError)
+  })
+
+  it("lets a steady download run longer than timeoutMs", async () => {
+    stubBody([800, 800, 800, 800], true)
+    const call = new Files(deps()).readText("/app/out", { timeoutMs: 1000 })
+    expect(await settle(call, 4000)).toBe("xxxx")
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("reports a caller abort during the body as an abort", async () => {
+    stubBody([10], false)
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 500)
+    const call = new Files(deps()).read("/app/out", {
+      timeoutMs: 1000,
+      signal: controller.signal,
+    })
+    const outcome = await settle(call, 600)
+    expect(outcome).toBeInstanceOf(SandboxError)
+    expect(outcome).not.toBeInstanceOf(TimeoutError)
+    expect((outcome as Error).message).toBe("Download aborted")
+  })
+
+  it("keeps the HTTP error when an error body stalls", async () => {
+    stubBody([10], false, 404)
+    const call = new Files(deps()).read("/app/out", { timeoutMs: 1000 })
+    expect(await settle(call, 1500)).toBeInstanceOf(NotFoundError)
+  })
+
+  it("keeps the HTTP error when an upload error body stalls", async () => {
+    stubBody([10], false, 404)
+    const call = new Files(deps()).write("/app/out", "x", { timeoutMs: 1000 })
+    expect(await settle(call, 1500)).toBeInstanceOf(NotFoundError)
   })
 })
 

@@ -201,10 +201,8 @@ async function retryableFetch(
     retryable: boolean
     retryConflict?: boolean
     userSignal?: AbortSignal
-    /** Keep the attempt timer running until the caller releases the response. */
-    timeoutCoversBody?: boolean
   },
-): Promise<{ res: Response; release: () => void }> {
+): Promise<{ res: Response; release: () => void; restartTimer: () => void }> {
   // Extends to the conflict budget only after an actual 409 (below), so
   // transient 5xx/429/network keep their default bound.
   let maxAttempts = opts.retryable
@@ -215,10 +213,16 @@ async function retryableFetch(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController()
     let timedOut = false
-    const timer = setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, opts.timeoutMs)
+    const startTimer = () =>
+      setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, opts.timeoutMs)
+    let timer = startTimer()
+    const restartTimer = () => {
+      clearTimeout(timer)
+      timer = startTimer()
+    }
 
     const { signal, release } = composeSignals(
       controller.signal,
@@ -249,7 +253,7 @@ async function retryableFetch(
         }
         if (attempt >= maxAttempts) {
           handedOff = true
-          return { res, release: done }
+          return { res, release: done, restartTimer }
         }
         let delay: number | null = null
         if (res.status === 429) {
@@ -270,7 +274,7 @@ async function retryableFetch(
       }
 
       handedOff = true
-      return { res, release: done }
+      return { res, release: done, restartTimer }
     } catch (err) {
       lastError = err
 
@@ -298,7 +302,6 @@ async function retryableFetch(
       throw err
     } finally {
       if (!handedOff) done()
-      else if (!opts.timeoutCoversBody) clearTimeout(timer)
     }
   }
 
@@ -378,7 +381,6 @@ export async function request<T>(opts: RequestOptions): Promise<T> {
         retryable,
         retryConflict,
         userSignal,
-        timeoutCoversBody: true,
       },
     )
     try {
@@ -502,6 +504,7 @@ async function readBodyWithLimit(
   res: Response,
   maxBytes: number,
   what = "Download",
+  onChunk?: () => void,
 ): Promise<Uint8Array> {
   // No streaming body available (e.g. mocked responses) — fall back to a full
   // buffer read, then enforce the cap.
@@ -524,6 +527,7 @@ async function readBodyWithLimit(
       const { done, value } = await reader.read()
       if (done) break
       if (!value) continue
+      onChunk?.()
 
       total += value.byteLength
       if (total > maxBytes) {
@@ -553,6 +557,9 @@ async function readBodyWithLimit(
  *
  * Retries on transient failures (GET is idempotent).
  *
+ * `timeoutMs` limits the wait for the headers, then for each chunk, so a slow
+ * download can take longer overall.
+ *
  * The response body is read with a byte cap (`maxBytes`, default 2 GiB) to
  * protect against a hostile data plane returning an unbounded response.
  */
@@ -577,7 +584,7 @@ export async function downloadBytes(opts: {
   }
 
   try {
-    const { res, release } = await retryableFetch(
+    const { res, release, restartTimer } = await retryableFetch(
       url,
       { method: "GET", headers: mergedHeaders },
       { timeoutMs, retryable: true, userSignal },
@@ -588,13 +595,19 @@ export async function downloadBytes(opts: {
         throw mapApiError(res.status, errorBody)
       }
 
-      return await readBodyWithLimit(res, maxBytes)
+      restartTimer()
+      return await readBodyWithLimit(res, maxBytes, "Download", restartTimer)
     } finally {
       release()
     }
   } catch (err) {
     if (err instanceof SandboxError) throw err
     if (err instanceof DOMException && err.name === "AbortError") {
+      if (!userSignal?.aborted) {
+        throw new TimeoutError(
+          `Download timed out: no data received for ${timeoutMs}ms`,
+        )
+      }
       throw new SandboxError("Download aborted", undefined, undefined, {
         cause: err,
       })
