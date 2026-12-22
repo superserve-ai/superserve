@@ -127,23 +127,30 @@ Use `adb` against `localhost:5555` as you would with any device. This opens the 
 ```typescript TypeScript
 import { writeFile } from "node:fs/promises"
 
-await sandbox.commands.run("adb -s localhost:5555 shell am start -W -a android.settings.SETTINGS")
-await sandbox.commands.run("adb -s localhost:5555 exec-out screencap -p > /tmp/screen.png")
+const shot = await sandbox.commands.run(
+  "adb -s localhost:5555 shell am start -W -a android.settings.SETTINGS && " +
+    "adb -s localhost:5555 exec-out screencap -p > /tmp/screen.png && test -s /tmp/screen.png",
+)
+if (shot.exitCode !== 0) throw new Error(shot.stderr)
 
 const png = await sandbox.files.read("/tmp/screen.png")
 await writeFile("screen.png", png)
 ```
 
 ```python Python
-sandbox.commands.run("adb -s localhost:5555 shell am start -W -a android.settings.SETTINGS")
-sandbox.commands.run("adb -s localhost:5555 exec-out screencap -p > /tmp/screen.png")
+shot = sandbox.commands.run(
+    "adb -s localhost:5555 shell am start -W -a android.settings.SETTINGS && "
+    "adb -s localhost:5555 exec-out screencap -p > /tmp/screen.png && test -s /tmp/screen.png"
+)
+if shot.exit_code != 0:
+    raise RuntimeError(shot.stderr)
 
 with open("screen.png", "wb") as f:
     f.write(sandbox.files.read("/tmp/screen.png"))
 ```
 </CodeGroup>
 
-`am start -W` waits until the activity has launched, so the screenshot shows the app rather than the launcher. To test your own app, write the APK into the sandbox with [`files.write`](/filesystem/read-write) and run `adb -s localhost:5555 install /path/to/app.apk`. Send taps and text with `adb shell input`.
+`am start -W` waits until the activity has launched, so the screenshot shows the app rather than the launcher. `adb -s` fails if the device isn't connected, and `test -s` catches an empty capture. To test your own app, write the APK into the sandbox with [`files.write`](/filesystem/read-write) and run `adb -s localhost:5555 install /path/to/app.apk`. Send taps and text with `adb shell input`.
 
 ## Troubleshooting
 
