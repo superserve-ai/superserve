@@ -378,9 +378,7 @@ class AsyncTemplate:
                     return info
                 if info.status == TemplateStatus.FAILED:
                     code, msg = _parse_err(info.error_message)
-                    raise BuildError(
-                        msg, code=code, build_id="", template_id=self.id
-                    )
+                    raise BuildError(msg, code=code, build_id="", template_id=self.id)
                 await asyncio.sleep(poll_interval_s)
         finally:
             if sse_task is not None and not sse_task.done():

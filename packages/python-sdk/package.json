@@ -6,6 +6,8 @@
     "build": "uv build --package superserve",
     "test": "uv run pytest tests/",
     "lint": "uv run ruff check src/ tests/",
+    "format": "uv run ruff format src/ tests/",
+    "format:check": "uv run ruff format --check src/ tests/",
     "typecheck": "uv run mypy src/superserve/"
   }
 }

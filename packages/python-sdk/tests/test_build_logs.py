@@ -117,9 +117,7 @@ class TestWaitUntilReady:
         with respx.mock() as router:
             t = _make_template(router)
             router.get(f"{API}/templates/t-1/builds/b-1").mock(
-                return_value=httpx.Response(
-                    200, json={**BUILD_BASE, "status": "ready"}
-                )
+                return_value=httpx.Response(200, json={**BUILD_BASE, "status": "ready"})
             )
             router.get(f"{API}/templates/t-1").mock(
                 return_value=httpx.Response(200, json={**BASE, "status": "ready"})
@@ -140,9 +138,7 @@ class TestWaitUntilReady:
                 return_value=httpx.Response(200, text=sse)
             )
             router.get(f"{API}/templates/t-1/builds/b-1").mock(
-                return_value=httpx.Response(
-                    200, json={**BUILD_BASE, "status": "ready"}
-                )
+                return_value=httpx.Response(200, json={**BUILD_BASE, "status": "ready"})
             )
             router.get(f"{API}/templates/t-1").mock(
                 return_value=httpx.Response(200, json={**BASE, "status": "ready"})
@@ -179,9 +175,7 @@ class TestWaitUntilReady:
             router.get(f"{API}/templates/t-1").mock(
                 return_value=httpx.Response(200, json={**BASE, "status": "ready"})
             )
-            info = t.wait_until_ready(
-                poll_interval_s=0.001, on_log=lambda ev: None
-            )
+            info = t.wait_until_ready(poll_interval_s=0.001, on_log=lambda ev: None)
             assert info.status.value == "ready"
 
     def test_raises_build_error_on_failed(self) -> None:
@@ -222,16 +216,12 @@ class TestWaitUntilReady:
                 return_value=httpx.Response(500)
             )
             router.get(f"{API}/templates/t-1/builds/b-1").mock(
-                return_value=httpx.Response(
-                    200, json={**BUILD_BASE, "status": "ready"}
-                )
+                return_value=httpx.Response(200, json={**BUILD_BASE, "status": "ready"})
             )
             router.get(f"{API}/templates/t-1").mock(
                 return_value=httpx.Response(200, json={**BASE, "status": "ready"})
             )
-            info = t.wait_until_ready(
-                poll_interval_s=0.001, on_log=lambda ev: None
-            )
+            info = t.wait_until_ready(poll_interval_s=0.001, on_log=lambda ev: None)
             assert info.status.value == "ready"
 
     def test_build_error_separates_code_when_prefixed(self) -> None:

@@ -231,9 +231,7 @@ class TestAsyncWaitUntilReady:
             )
             t = await AsyncTemplate.create(name="my-env", from_="python:3.11")
             router.get(f"{API}/templates/t-1/builds/b-1").mock(
-                return_value=httpx.Response(
-                    200, json={**BUILD_BASE, "status": "ready"}
-                )
+                return_value=httpx.Response(200, json={**BUILD_BASE, "status": "ready"})
             )
             router.get(f"{API}/templates/t-1").mock(
                 return_value=httpx.Response(200, json={**BASE, "status": "ready"})

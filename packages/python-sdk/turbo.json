@@ -1,0 +1,14 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "format:check": {
+      "inputs": [
+        "src/**/*.py",
+        "tests/**/*.py",
+        "pyproject.toml",
+        "package.json",
+        "$TURBO_ROOT$/uv.lock"
+      ]
+    }
+  }
+}
