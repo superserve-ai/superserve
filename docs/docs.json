@@ -193,6 +193,7 @@
               "guides/coding-agents",
               "sandbox/desktop",
               "sandbox/docker",
+              "sandbox/android",
               "guides/evals-and-rl",
               "guides/headless-browser"
             ]
