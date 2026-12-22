@@ -50,12 +50,17 @@ export function shellQuote(path: string): string {
   return `'${path.split("'").join("'\\''")}'`
 }
 
+/** The trailing slash makes `find` and `ls` follow a symlink and reject a file. */
+function quoteDirectory(path: string): string {
+  return shellQuote(path.endsWith("/") ? path : `${path}/`)
+}
+
 export function buildFindCommand(path: string): string {
-  return `find ${shellQuote(path)} -maxdepth 1 -mindepth 1 -printf '%y\\t%s\\t%T@\\t%f\\n'`
+  return `find ${quoteDirectory(path)} -maxdepth 1 -mindepth 1 -printf '%y\\t%s\\t%T@\\t%f\\n'`
 }
 
 export function buildLsCommand(path: string): string {
-  return `ls -la --time-style=long-iso ${shellQuote(path)}`
+  return `ls -la --time-style=long-iso ${quoteDirectory(path)}`
 }
 
 /**
