@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockSendToSlackHook = vi.fn()
 vi.mock("@/lib/slack/send-to-webhook", () => ({
@@ -12,20 +12,49 @@ describe("notifySlackOfNewUser", () => {
     mockSendToSlackHook.mockReset().mockResolvedValue(undefined)
   })
 
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    ["staging", "preview", "Staging"],
+    [undefined, "preview", "Preview"],
+    [undefined, "development", "Development"],
+    [undefined, undefined, "Unknown"],
+    ["<!channel>", "production", "Unknown"],
+  ])(
+    "keeps the blocked signup header and fallback aligned for target %s and environment %s",
+    async (target, environment, label) => {
+      vi.stubEnv("VERCEL_TARGET_ENV", target)
+      vi.stubEnv("VERCEL_ENV", environment)
+      await notifySlackOfNewUser("user@example.com", null, "email", {
+        kind: "blocked",
+        reason: "known_abuse",
+      })
+
+      const message = mockSendToSlackHook.mock.calls[0][0]
+      const title = `[${label} | shared | target unknown] New User Sign Up`
+      expect(message.blocks[0].text.text).toBe(title)
+      expect(message.text).toBe(`${title} — ❌ Signup blocked by abuse policy`)
+    },
+  )
+
   it("keeps identity fields and annotates the original payload", async () => {
+    vi.stubEnv("VERCEL_TARGET_ENV", undefined)
+    vi.stubEnv("VERCEL_ENV", "production")
     await notifySlackOfNewUser("user@example.com", "Test User", "google", {
       kind: "eligible",
     })
 
     expect(mockSendToSlackHook).toHaveBeenCalledWith(
       expect.objectContaining({
-        text: expect.stringContaining(
-          "✅ Signup Fingerprint eligible for first account in East",
-        ),
+        text: "[Production | shared | target unknown] New User Sign Up — ✅ Signup Fingerprint eligible for first account in East",
         blocks: expect.arrayContaining([
           expect.objectContaining({
             type: "header",
-            text: expect.objectContaining({ text: "New User Sign Up" }),
+            text: expect.objectContaining({
+              text: "[Production | shared | target unknown] New User Sign Up",
+            }),
           }),
           expect.objectContaining({
             type: "section",
