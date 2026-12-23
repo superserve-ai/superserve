@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from superserve.errors import SandboxError
@@ -133,6 +133,49 @@ class TestToSandboxInfo:
         info = to_sandbox_info(raw)
         assert info.created_at.tzinfo is not None
         assert info.created_at.microsecond == 123456
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (
+                "2026-11-18T09:08:10.980630724Z",
+                datetime(2026, 11, 18, 9, 8, 10, 980630, tzinfo=timezone.utc),
+            ),
+            (
+                "2026-01-01T12:00:00.12345Z",
+                datetime(2026, 1, 1, 12, 0, 0, 123450, tzinfo=timezone.utc),
+            ),
+            (
+                "2026-01-01T12:00:00.1Z",
+                datetime(2026, 1, 1, 12, 0, 0, 100000, tzinfo=timezone.utc),
+            ),
+            (
+                "2026-01-01T12:00:00.123Z",
+                datetime(2026, 1, 1, 12, 0, 0, 123000, tzinfo=timezone.utc),
+            ),
+            (
+                "2026-01-01T12:00:00.12345+05:00",
+                datetime(
+                    2026, 1, 1, 12, 0, 0, 123450, tzinfo=timezone(timedelta(hours=5))
+                ),
+            ),
+            (
+                "2026-01-01T12:00:00.123456Z",
+                datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=timezone.utc),
+            ),
+            (
+                "2026-01-01T12:00:00Z",
+                datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
+            ),
+        ],
+    )
+    def test_created_at_parses_any_fraction_length(
+        self, value: str, expected: datetime
+    ) -> None:
+        raw = _valid_raw()
+        raw["created_at"] = value
+        info = to_sandbox_info(raw)
+        assert info.created_at == expected
 
     def test_network_config_parses(self) -> None:
         cfg = NetworkConfig(allow_out=["1.1.1.1"], deny_out=None)
