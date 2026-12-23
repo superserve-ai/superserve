@@ -122,6 +122,21 @@ describe("network rules + sandbox_update (in-memory, fake client)", () => {
     expect(info.text).toContain("3 vCPU / 6144 MiB")
   })
 
+  it("sandbox_create passes growth ceilings", async () => {
+    const created = await callTool(conn.client, "sandbox_create", {
+      name: "growable",
+      from_snapshot: "snap-1",
+      vcpu: 2,
+      vcpu_max: 6,
+      memory_mib: 2048,
+      memory_max_mib: 8192,
+    })
+    const id = created.structured.id as string
+
+    const info = await callTool(conn.client, "sandbox_info", { sandbox_id: id })
+    expect(info.text).toContain("2-6 vCPU / 2048-8192 MiB")
+  })
+
   it("sandbox_create shows a create conflict without the sandbox-state hint", async () => {
     const fake = createFakeClient()
     fake.client.create = async () => {

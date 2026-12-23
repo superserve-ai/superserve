@@ -1,4 +1,11 @@
-export type SandboxStatus = "active" | "paused" | "resuming" | "failed"
+export type SandboxStatus =
+  | "starting"
+  | "active"
+  | "pausing"
+  | "paused"
+  | "resuming"
+  | "migrating"
+  | "failed"
 export type PreviewAccess = "legacy_public" | "public" | "private"
 export type PreviewAccessPolicy = Exclude<PreviewAccess, "legacy_public">
 
@@ -68,6 +75,10 @@ export interface CreateSandboxRequest {
   vcpu?: number
   /** Fixed memory within the template's memory range, in 2 MiB steps. */
   memory_mib?: number
+  /** Ceiling `vcpu` grows to under load; requires `vcpu`. */
+  vcpu_max?: number
+  /** Ceiling `memory_mib` grows to under load; requires `memory_mib`. */
+  memory_max_mib?: number
   timeout_seconds?: number
   /** Pause after this many seconds with no activity. */
   idle_timeout_seconds?: number
@@ -489,7 +500,7 @@ export interface SecretSandboxBinding {
   sandbox_id: string
   sandbox_name: string
   env_key: string
-  status: "active" | "paused" | "resuming" | "failed"
+  status: SandboxStatus
 }
 
 export interface ProviderShortcut {

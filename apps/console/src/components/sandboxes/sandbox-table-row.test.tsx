@@ -205,4 +205,39 @@ describe("SandboxTableRow memory", () => {
       screen.getByRole("cell", { name: "2CPU | 1024–4096MB" }),
     ).toBeInTheDocument()
   })
+
+  it("shows a sized sandbox's growth ceiling as its range", () => {
+    mount({
+      ...sandbox,
+      vcpu_max: 6,
+      memory_max_mib: 8192,
+      memory_current_mib: 2048,
+    })
+    expect(
+      screen.getByRole("cell", { name: "2–6CPU | 2048 of 1024–8192MB" }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe("SandboxTableRow lifecycle actions", () => {
+  it.each([
+    ["starting", "Starting…"],
+    ["pausing", "Pausing…"],
+    ["resuming", "Resuming…"],
+    ["migrating", "Migrating…"],
+    ["failed", "Failed"],
+  ] as [SandboxListItem["status"], string][])(
+    "does not offer Start or Stop while %s",
+    (status, label) => {
+      mount({ ...sandbox, status })
+      expect(screen.getByRole("button", { name: label })).toBeDisabled()
+      expect(screen.queryByRole("button", { name: "Start" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
+    },
+  )
+
+  it("allows Start after the sandbox is paused", () => {
+    mount({ ...sandbox, status: "paused" })
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled()
+  })
 })

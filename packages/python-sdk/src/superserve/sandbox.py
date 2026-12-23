@@ -239,6 +239,8 @@ class Sandbox:
         from_snapshot: "str | Snapshot | AsyncSnapshot | None" = None,
         vcpu: int | None = None,
         memory_mib: int | None = None,
+        vcpu_max: int | None = None,
+        memory_max_mib: int | None = None,
         timeout_seconds: int | None = None,
         idle_timeout_seconds: int | None = None,
         auto_delete_seconds: int | None = None,
@@ -268,6 +270,11 @@ class Sandbox:
         ``memory_mib`` needs one of a sandbox created with a chosen memory size.
         The chosen size is fixed for the sandbox's life. Omit to inherit the
         source's configuration.
+
+        ``vcpu_max`` and ``memory_max_mib`` let the chosen ``vcpu`` or
+        ``memory_mib`` grow under load up to that ceiling and shrink back. Each
+        requires its size, must be at least it and within the same source
+        range (memory in 2 MiB steps). Omit to keep the size fixed.
         """
         config = resolve_config(api_key=api_key, base_url=base_url)
 
@@ -298,6 +305,10 @@ class Sandbox:
             body["vcpu"] = vcpu
         if memory_mib is not None:
             body["memory_mib"] = memory_mib
+        if vcpu_max is not None:
+            body["vcpu_max"] = vcpu_max
+        if memory_max_mib is not None:
+            body["memory_max_mib"] = memory_max_mib
         if timeout_seconds is not None:
             body["timeout_seconds"] = timeout_seconds
         if idle_timeout_seconds is not None:
@@ -422,6 +433,11 @@ class Sandbox:
         or a nonempty list matching any selected status), and
         ``limit``/``offset`` paging. Without ``limit`` the full list is
         returned.
+
+        ``deleted`` is not a listable status: a listing only covers the
+        sandboxes the team still has, so asking for it is refused rather than
+        answered with an empty page. To learn which of a set of ids are gone,
+        post them to ``/sandboxes/lookup``.
         """
         config = resolve_config(api_key=api_key, base_url=base_url)
         url = f"{config.base_url}/sandboxes"
