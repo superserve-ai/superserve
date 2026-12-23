@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, Union
@@ -239,10 +240,15 @@ def list_query(
     return urlencode(params)
 
 
+_FRACTION = re.compile(r"\.(\d+)")
+
+
 def _parse_iso8601(value: str) -> datetime:
-    # datetime.fromisoformat rejects the RFC 3339 `Z` UTC designator on Python < 3.11.
+    # datetime.fromisoformat on Python < 3.11 rejects the RFC 3339 `Z` UTC
+    # designator and fractions that are not 3 or 6 digits long.
     if value.endswith("Z"):
         value = value[:-1] + "+00:00"
+    value = _FRACTION.sub(lambda m: "." + m.group(1)[:6].ljust(6, "0"), value)
     return datetime.fromisoformat(value)
 
 
