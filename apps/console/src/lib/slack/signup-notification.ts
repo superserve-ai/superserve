@@ -18,6 +18,23 @@ function escapeSlack(value: string): string {
     .replaceAll(">", "&gt;")
 }
 
+// Signup is a shared console event. The eligibility decision can refer to
+// a realm without identifying any sandbox deployment.
+function signupEnvironment(): string {
+  switch (process.env.VERCEL_TARGET_ENV ?? process.env.VERCEL_ENV) {
+    case "production":
+      return "Production"
+    case "staging":
+      return "Staging"
+    case "preview":
+      return "Preview"
+    case "development":
+      return "Development"
+    default:
+      return "Unknown"
+  }
+}
+
 /**
  * Send the original signup notification from a server-only continuation.
  *
@@ -40,12 +57,13 @@ export const notifySlackOfNewUser = async (
     const annotationText = annotation.emoji
       ? `${annotation.emoji} ${annotation.text}`
       : annotation.text
+    const title = `[${signupEnvironment()} | shared | target unknown] New User Sign Up`
     await sendToSlackHook({
-      text: `New User Sign Up — ${annotationText}`,
+      text: `${title} — ${annotationText}`,
       blocks: [
         {
           type: "header",
-          text: { type: "plain_text", text: "New User Sign Up", emoji: true },
+          text: { type: "plain_text", text: title, emoji: true },
         },
         {
           type: "section",
