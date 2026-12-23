@@ -45,9 +45,47 @@ superserve template create my-scaling-env --from python:3.11 \
 
 With the [MCP server](/integrations/mcp), pass `vcpu_max` to `sandbox_template_create`.
 
-`vcpuMax` takes whole vCPUs. It must be greater than `vcpu`, at most 4 times it, at most 32, and within your plan's vCPU limit. See [Growing CPU](/templates/build-spec#growing-cpu). Templates without it keep a fixed vCPU count.
+`vcpuMax` takes whole vCPUs. It must be greater than `vcpu`, at most 4 times it, at most 32, and within your plan's vCPU limit. See [Growing CPU](/templates/build-spec#growing-cpu). Without it, sandboxes keep a fixed vCPU count by default; on a template with a size range, a sandbox can still opt in with its own `vcpuMax` (see [Choose a range per sandbox](#choose-a-range-per-sandbox)).
 
 You can combine it with [live memory resizing](/sandbox/live-memory-resizing) on the same template.
+
+## Choose a range per sandbox
+
+On a template with a [size range](/sandbox/size), like the `my-env` template built there (1–4 vCPUs, 2048–8192 MiB), a sandbox can pick its own starting vCPUs and the most it can grow to. Pass `vcpu_max` with `vcpu` when you create the sandbox, or when you create one from a snapshot:
+
+<CodeGroup>
+
+```typescript TypeScript
+const sandbox = await Sandbox.create({
+  name: "build",
+  fromTemplate: "my-env",
+  vcpu: 2,
+  vcpuMax: 4,
+})
+```
+
+```python Python
+sandbox = Sandbox.create(
+    name="build", from_template="my-env", vcpu=2, vcpu_max=4
+)
+```
+
+```bash CLI
+superserve sandbox create --name build --template my-env \
+  --vcpu 2 --vcpu-max 4
+```
+
+```bash REST
+curl -X POST https://api.superserve.ai/sandboxes \
+  -H "X-API-Key: $SUPERSERVE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "build", "from_template": "my-env", "vcpu": 2, "vcpu_max": 4}'
+```
+
+</CodeGroup>
+
+With the [MCP server](/integrations/mcp), pass `vcpu` and `vcpu_max` to `sandbox_create`.
+
+`vcpuMax` / `vcpu_max` must be at least `vcpu`, within the template's range and your plan's vCPU limit. Without it, `vcpu` stays fixed. Sandboxes created from a snapshot of a growing sandbox keep its range unless they pick a new `vcpu`.
 
 ## How it works
 

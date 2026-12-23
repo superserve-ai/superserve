@@ -6,6 +6,7 @@ import {
   formatVcpu,
   ROW_GRID,
   Stepper,
+  SubRow,
 } from "@/components/size-controls"
 import type { TemplateResponse } from "@/lib/api/types"
 
@@ -121,14 +122,32 @@ export function snapshotSource(r: {
   }
 }
 
+/** Growth ceilings for the chosen size; null keeps that size fixed. */
+export interface SizeMax {
+  vcpu: number | null
+  memoryMib: number | null
+}
+
 /** The size a sandbox gets: the chosen values, else the source's default line. */
 export function chosenSizeLine(
   src: SizeSource,
   vcpu: number | null,
   memoryMib: number | null,
+  max?: SizeMax,
 ): string {
   if (vcpu === null && memoryMib === null) return src.line
-  return `${formatVcpu(vcpu ?? src.vcpu)} · ${formatMib(memoryMib ?? src.memoryMib)}`
+  return sizeLine({
+    vcpu: vcpu ?? src.vcpu,
+    memoryMib: memoryMib ?? src.memoryMib,
+    vcpuMax: vcpu !== null ? (max?.vcpu ?? undefined) : undefined,
+    memoryMaxMib:
+      memoryMib !== null ? (max?.memoryMib ?? undefined) : undefined,
+  })
+}
+
+// A ceiling only applies above its start; a start changed past it drops it.
+export function keepMax(max: number | null, start: number | null) {
+  return start !== null && max !== null && max > start ? max : null
 }
 
 export function SizeLine({ text }: { text: string }) {
@@ -166,19 +185,23 @@ const linkButton =
 
 /**
  * The source's default size, and when it has a range a "Choose size" control:
- * steppers within the range for each resource that has one. Choosing is open
- * while either value is set.
+ * steppers within the range for each resource that has one, each with a max
+ * it may grow to. Choosing is open while either value is set.
  */
 export function SizeSection({
   source,
   vcpu,
   memoryMib,
+  max,
   onChange,
+  onMaxChange,
 }: {
   source: SizeSource
   vcpu: number | null
   memoryMib: number | null
+  max: SizeMax
   onChange: (vcpu: number | null, memoryMib: number | null) => void
+  onMaxChange: (max: SizeMax) => void
 }) {
   const { vcpuRange, memoryRange } = source
   const choosing = vcpu !== null || memoryMib !== null
@@ -221,6 +244,19 @@ export function SizeSection({
           ) : (
             <ChoiceRow label="vCPU" range={formatVcpu(source.vcpu)} />
           )}
+          {vcpuRange && vcpu !== null && (
+            <SubRow label="Max vCPU">
+              <Stepper
+                label="Max vCPU"
+                steps={vcpuSteps(vcpu, vcpuRange.max)}
+                value={max.vcpu ?? vcpu}
+                onChange={(v) =>
+                  onMaxChange({ ...max, vcpu: keepMax(v, vcpu) })
+                }
+                format={(v) => (v === vcpu ? "Fixed" : formatVcpu(v))}
+              />
+            </SubRow>
+          )}
           {memoryRange && memoryMib !== null ? (
             <ChoiceRow
               label="Memory"
@@ -240,6 +276,24 @@ export function SizeSection({
             </ChoiceRow>
           ) : (
             <ChoiceRow label="Memory" range={formatMib(source.memoryMib)} />
+          )}
+          {memoryRange && memoryMib !== null && (
+            <SubRow label="Max memory">
+              <Stepper
+                label="Max memory"
+                // Keep a ceiling set before Memory moved off its grid.
+                steps={memorySteps(
+                  memoryMib,
+                  memoryRange.max,
+                  max.memoryMib ?? undefined,
+                )}
+                value={max.memoryMib ?? memoryMib}
+                onChange={(m) =>
+                  onMaxChange({ ...max, memoryMib: keepMax(m, memoryMib) })
+                }
+                format={(m) => (m === memoryMib ? "Fixed" : formatMib(m))}
+              />
+            </SubRow>
           )}
         </div>
       )}
