@@ -176,14 +176,32 @@ it("never fills a pending browser capture with a different tab's cookie event", 
 })
 
 it.each([
-  ["api_key_invalid", "sdk_error"],
-  ["wrong_region", "sdk_error"],
-  ["subscription_not_active", "sdk_error"],
-  ["too_many_requests", "sdk_error"],
-  ["network_connection", "network_connection"],
+  { code: "api_key_invalid" },
+  { code: "wrong_region" },
+  { code: "subscription_not_active" },
+  { code: "too_many_requests" },
+  { code: "network_connection", reason: "network_connection" },
+  {
+    code: "secret_unknown_code",
+    message: "Monthly quota exceeded",
+    expectedCode: "unrecognized_code",
+    hint: "quota",
+  },
+  {
+    code: undefined,
+    message: "Rate limited",
+    expectedCode: "missing_code",
+    hint: "rate_limit",
+  },
 ])(
-  "delivers safe %s details from SDK rejection through browser JSON",
-  async (code, reason) => {
+  "delivers safe $code details from SDK rejection through browser JSON",
+  async ({
+    code,
+    reason = "sdk_error",
+    expectedCode = code,
+    hint,
+    message = "Request failed",
+  }) => {
     const values = new Map<string, string>()
     vi.stubGlobal("sessionStorage", {
       getItem: (key: string) => values.get(key) ?? null,
@@ -197,15 +215,12 @@ it.each([
     const client = await import("./client")
     client.clearFingerprintSignupCapture()
     const getData = vi.fn().mockRejectedValue(
-      Object.assign(
-        new Error("secret request https://provider/?token=secret"),
-        {
-          name: "FingerprintError",
-          code,
-          event_id: "unreturned-event",
-          visitor_id: "secret-visitor",
-        },
-      ),
+      Object.assign(new Error(`${message} https://provider/?token=secret`), {
+        name: "FingerprintError",
+        code,
+        event_id: "unreturned-event",
+        visitor_id: "secret-visitor",
+      }),
     )
     client.registerFingerprintGetData(getData)
     expect(await client.ensureFingerprintSignupCapture()).toEqual({
@@ -230,7 +245,8 @@ it.each([
         stage: "capture",
         outcome: "unknown",
         reason,
-        sdk_error_code: code,
+        sdk_error_code: expectedCode,
+        ...(hint ? { sdk_error_hint: hint } : {}),
         sdk_error_type: "FingerprintError",
         capture_attempt_id: "capture-attempt",
         source: "client_reported",
@@ -260,6 +276,7 @@ it.each([
           ...row,
           sdk_error_code: code,
           sdk_error_type: "Error containing a secret",
+          sdk_error_hint: "secret",
           message: "secret exception message",
           stack: "secret stack",
         },
@@ -269,6 +286,7 @@ it.each([
     const properties = mocks.batch.mock.calls[0][0][0].properties
     expect(properties).not.toHaveProperty("sdk_error_code")
     expect(properties).not.toHaveProperty("sdk_error_type")
+    expect(properties).not.toHaveProperty("sdk_error_hint")
     expect(properties).not.toHaveProperty("message")
     expect(properties).not.toHaveProperty("stack")
     expect(JSON.stringify(properties)).not.toContain("secret")
