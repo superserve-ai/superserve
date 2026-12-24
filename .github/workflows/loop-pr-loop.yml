@@ -22,13 +22,15 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       # Runs the PUBLISHED loop — no loop source is vendored into this repo, and no repo
       # checkout is needed (the sandbox clones the target repo itself). `@stable` is a
       # Superserve-gated channel, so blessed updates roll out here without editing this file.
       # --pr focuses the tick on the changed PR; empty on manual dispatch → sweep all.
-      - run: bunx @superserve/loops@stable run pr-loop --repo "${{ github.repository }}" --pr "${{ github.event.pull_request.number }}" --once
+      - run: bunx @superserve/loops@stable run pr-loop --repo "$REPO" --pr "$PR_NUMBER" --once
         env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           SUPERSERVE_API_KEY: ${{ secrets.SUPERSERVE_API_KEY }}
           SUPERSERVE_CLAUDE_SECRET: claude-oauth
           # Reviews post as github-actions[bot] via the workflow's built-in token.
