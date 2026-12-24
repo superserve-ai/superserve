@@ -1,8 +1,20 @@
-import { describe, expect, it } from "vitest"
+import { spawnSync } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import {
   buildFallbackCommand,
   buildFindCommand,
+  buildLsCommand,
   parseFindOutput,
   parseLsOutput,
   shellQuote,
@@ -34,10 +46,66 @@ describe("shellQuote", () => {
 describe("buildFindCommand", () => {
   it("emits a -printf find over the quoted path", () => {
     const cmd = buildFindCommand("/app")
-    expect(cmd).toContain("find '/app'")
+    expect(cmd).toContain("find '/app/'")
     expect(cmd).toContain("-printf")
     expect(cmd).toContain("-maxdepth 1")
   })
+})
+
+describe("directory operand", () => {
+  it.each([
+    ["find", buildFindCommand],
+    ["ls", buildLsCommand],
+  ])("%s gets a path ending in exactly one slash", (_, build) => {
+    expect(build("/app")).toContain(" '/app/'")
+    expect(build("/app/")).toContain(" '/app/'")
+    expect(build("/")).toContain(" '/'")
+    expect(build("/a'b")).toContain(" '/a'\\''b/'")
+  })
+})
+
+describe("listing commands in a real shell", () => {
+  const isGnu = (tool: string) =>
+    spawnSync(tool, ["--version"], { encoding: "utf8" }).stdout?.includes("GNU")
+  const listers = [
+    ["find", buildFindCommand, parseFindOutput, isGnu("find")],
+    ["ls", buildLsCommand, parseLsOutput, isGnu("ls")],
+    ["POSIX loop", buildFallbackCommand, parseFindOutput, true],
+  ] as const
+  let root: string
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "mcp-listing-"))
+    mkdirSync(join(root, "real"))
+    mkdirSync(join(root, "empty"))
+    writeFileSync(join(root, "real", "a.txt"), "hi")
+    symlinkSync("real", join(root, "link"))
+    symlinkSync("missing", join(root, "dangling"))
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  for (const [name, build, parse, available] of listers) {
+    describe.skipIf(!available)(name, () => {
+      const run = (path: string) =>
+        spawnSync("/bin/sh", ["-c", build(join(root, path))], {
+          encoding: "utf8",
+        })
+
+      it.each(["real", "link"])("lists the contents of %s", (path) => {
+        const out = run(path)
+        expect(out.status).toBe(0)
+        expect(parse(out.stdout).map((e) => e.name)).toEqual(["a.txt"])
+      })
+      it("lists nothing for an empty directory", () => {
+        const out = run("empty")
+        expect(out.status).toBe(0)
+        expect(parse(out.stdout)).toEqual([])
+      })
+      it.each(["real/a.txt", "dangling"])("fails for %s", (path) => {
+        expect(run(path).status).not.toBe(0)
+      })
+    })
+  }
 })
 
 describe("buildFallbackCommand", () => {
