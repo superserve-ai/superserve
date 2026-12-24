@@ -71,15 +71,6 @@ function useCurrentUrgentRunway(trial: BillingTrialBalance | null | undefined) {
   return useSyncExternalStore(subscribe, getSnapshot, getServerUrgency)
 }
 
-function formatUsd(amount: number | null | undefined): string | null {
-  return typeof amount === "number" && Number.isFinite(amount)
-    ? new Intl.NumberFormat("en-US", {
-        style: "currency",
-        currency: "USD",
-      }).format(amount)
-    : null
-}
-
 export type TrialStage =
   | "trial"
   | "ended"
@@ -138,7 +129,6 @@ function TrialEntryBanner({
     summary.trial_block,
     legacyTransition,
   )
-  const remaining = formatUsd(summary.trial?.remaining_usd)
   const canManage = scope === "self" && summary.permissions.can_manage
   return (
     <BannerShell
@@ -185,14 +175,8 @@ function TrialEntryBanner({
         </>
       ) : (
         <>
-          You&apos;re on a free trial
-          {remaining ? (
-            <>
-              {" "}
-              with <strong>{remaining} left</strong>
-            </>
-          ) : null}
-          . Upgrade to keep your sandboxes running once it&apos;s used up.
+          You&apos;re on a trial plan. Choose a permanent plan to keep your
+          sandboxes running.
         </>
       )}
     </BannerShell>
@@ -238,7 +222,6 @@ function LegacyTrialBanner({ summary }: { summary: BillingSummaryResponse }) {
 
   const exhausted = block === "trial_exhausted" || trial?.state === "exhausted"
   const urgent = blocked || exhausted || currentUrgentRunway
-  const remaining = formatUsd(trial?.remaining_usd)
 
   return (
     <div
@@ -281,15 +264,8 @@ function LegacyTrialBanner({ summary }: { summary: BillingSummaryResponse }) {
           </>
         ) : (
           <>
-            You&apos;re on a free trial
-            {remaining ? (
-              <>
-                {" "}
-                with <strong>{remaining} remaining</strong>
-              </>
-            ) : null}
-            . Add a payment method to keep running sandboxes once it&apos;s used
-            up.
+            You&apos;re on a trial plan. Choose a permanent plan to keep your
+            sandboxes running.
           </>
         )}
       </p>
