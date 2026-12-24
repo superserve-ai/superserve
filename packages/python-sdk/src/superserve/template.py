@@ -352,9 +352,7 @@ class Template:
                     return self.get_info()
                 if build.status == TemplateBuildStatus.FAILED:
                     code, msg = _parse_err(build.error_message)
-                    raise BuildError(
-                        msg, code=code, build_id=bid, template_id=self.id
-                    )
+                    raise BuildError(msg, code=code, build_id=bid, template_id=self.id)
                 if build.status == TemplateBuildStatus.CANCELLED:
                     raise ConflictError(
                         "template build was cancelled", code="cancelled"
@@ -368,9 +366,7 @@ class Template:
                 return info
             if info.status == TemplateStatus.FAILED:
                 code, msg = _parse_err(info.error_message)
-                raise BuildError(
-                    msg, code=code, build_id="", template_id=self.id
-                )
+                raise BuildError(msg, code=code, build_id="", template_id=self.id)
             _time.sleep(poll_interval_s)
 
     def __repr__(self) -> str:
