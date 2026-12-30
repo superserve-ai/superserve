@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import AsyncIterator, Iterator
+
 import httpx
 import pytest
 import respx
@@ -11,6 +15,7 @@ from superserve._http import (
     USER_AGENT,
     api_request,
     async_api_request,
+    async_stream_sse,
     download_bytes,
     stream_sse,
     upload_bytes,
@@ -496,6 +501,167 @@ class TestStreamSSEGet:
             assert len(events) == 2
             assert route.call_count == 1
             assert route.calls.last.request.content == b""
+
+
+class _ChunkedStream(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """Serves a body as the given chunks, to both sync and async clients."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = chunks
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._chunks
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self._chunks:
+            yield chunk
+
+
+SSE_URL = "https://api.example.com/stream"
+# U+0085, U+2028 and U+2029, plus the other characters str.splitlines() breaks
+# on that an SSE line may hold: VT, FF, FS, GS and RS.
+UNUSUAL_SEPARATORS = [
+    "\u0085",
+    "\u2028",
+    "\u2029",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+]
+
+
+def _sse_body(events: list[dict], eol: str = "\n") -> bytes:
+    text = "".join(
+        f"data: {json.dumps(ev, ensure_ascii=False)}{eol}{eol}" for ev in events
+    )
+    return text.encode("utf-8")
+
+
+def _sse_events(lines: list[str]) -> list[dict]:
+    out = []
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            out.append(json.loads(data))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+def _expected_events(body: bytes) -> list[dict]:
+    """Events per the SSE spec: lines end only at CRLF, LF or CR."""
+    return _sse_events(re.split(r"\r\n|\r|\n", body.decode("utf-8")))
+
+
+def _collect_sync(chunks: list[bytes]) -> list[dict]:
+    events: list[dict] = []
+    with respx.mock() as router:
+        router.post(SSE_URL).mock(
+            return_value=httpx.Response(200, stream=_ChunkedStream(chunks))
+        )
+        stream_sse(SSE_URL, headers={}, json_body={}, on_event=events.append)
+    return events
+
+
+async def _collect_async(chunks: list[bytes]) -> list[dict]:
+    events: list[dict] = []
+    with respx.mock() as router:
+        router.post(SSE_URL).mock(
+            return_value=httpx.Response(200, stream=_ChunkedStream(chunks))
+        )
+        await async_stream_sse(
+            SSE_URL, headers={}, json_body={}, on_event=events.append
+        )
+    return events
+
+
+def _two_chunk_cuts(body: bytes) -> list[list[bytes]]:
+    return [[body[:i], body[i:]] for i in range(len(body) + 1)]
+
+
+_ORDINARY_STREAMS = [
+    _sse_body([{"stdout": "hello\n"}, {"finished": True, "exit_code": 0}]),
+    _sse_body([{"stdout": "a"}, {"stdout": "b"}], eol="\r\n"),
+    _sse_body([{"stdout": "a"}, {"stdout": "b"}], eol="\r"),
+    _sse_body([{"stdout": "café \U0001f600 中"}], eol="\r\n"),
+    b'event: x\r\nid: 1\ndata: {"a": 1}\r\r: comment\ndata:[DONE]\n\n',
+    b'data: not json\n\ndata: {"b": 2}',  # last line has no line ending
+    b'data: {"c": 3}\r',  # ends on a lone CR
+    b"\n\r\n\r\r\n",
+    b"",
+]
+_UNUSUAL_STREAMS = [
+    _sse_body([{"stdout": f"x{sep}y"}, {"stdout": "z", "finished": True}], eol=eol)
+    for sep in UNUSUAL_SEPARATORS
+    for eol in ("\n", "\r\n", "\r")
+]
+
+
+class TestStreamSSELineSplitting:
+    @pytest.mark.parametrize("sep", UNUSUAL_SEPARATORS)
+    def test_unusual_separator_reaches_handler_sync(self, sep: str) -> None:
+        body = _sse_body([{"stdout": f"before{sep}after"}])
+        assert _collect_sync([body]) == [{"stdout": f"before{sep}after"}]
+
+    @pytest.mark.parametrize("sep", UNUSUAL_SEPARATORS)
+    async def test_unusual_separator_reaches_handler_async(self, sep: str) -> None:
+        body = _sse_body([{"stdout": f"before{sep}after"}])
+        assert await _collect_async([body]) == [{"stdout": f"before{sep}after"}]
+
+    @pytest.mark.parametrize("body", _ORDINARY_STREAMS + _UNUSUAL_STREAMS)
+    def test_every_two_chunk_cut_sync(self, body: bytes) -> None:
+        expected = _expected_events(body)
+        for chunks in _two_chunk_cuts(body):
+            assert _collect_sync(chunks) == expected, chunks
+
+    @pytest.mark.parametrize("body", _ORDINARY_STREAMS + _UNUSUAL_STREAMS)
+    async def test_every_two_chunk_cut_async(self, body: bytes) -> None:
+        expected = _expected_events(body)
+        for chunks in _two_chunk_cuts(body):
+            assert await _collect_async(chunks) == expected, chunks
+
+    @pytest.mark.parametrize("body", _ORDINARY_STREAMS + _UNUSUAL_STREAMS)
+    def test_one_byte_chunks(self, body: bytes) -> None:
+        chunks = [body[i : i + 1] for i in range(len(body))]
+        assert _collect_sync(chunks) == _expected_events(body)
+
+    @pytest.mark.parametrize("body", _ORDINARY_STREAMS)
+    def test_ordinary_streams_match_httpx_iter_lines(self, body: bytes) -> None:
+        """Without unusual separators, events are what iter_lines gave before."""
+        old = _sse_events(list(httpx.Response(200, content=body).iter_lines()))
+        for chunks in _two_chunk_cuts(body):
+            assert _collect_sync(chunks) == old, chunks
+
+    def test_commands_run_on_stdout_keeps_unusual_separators(self) -> None:
+        from superserve.commands import Commands, CommandsDeps
+
+        deps = CommandsDeps(
+            sandbox_id="sbx-1",
+            sandbox_host="sandbox.example.com",
+            get_access_token=lambda: "tok",
+            refresh_activate=lambda: "tok",
+        )
+        text = "a\u0085b\u2028c\u2029d\n"
+        body = _sse_body(
+            [{"stdout": text}, {"stdout": "e", "finished": True, "exit_code": 0}]
+        )
+        seen: list[str] = []
+        with respx.mock() as router:
+            router.post("https://boxd-sbx-1.sandbox.example.com/exec/stream").mock(
+                return_value=httpx.Response(
+                    200, stream=_ChunkedStream([body[:7], body[7:20], body[20:]])
+                )
+            )
+            result = Commands(deps).run("echo", on_stdout=seen.append)
+        assert seen == [text, "e"]
+        assert result.stdout == text + "e"
+        assert result.exit_code == 0
 
 
 def test_pause_poll_delay_ramps_only_when_the_caller_set_no_interval() -> None:

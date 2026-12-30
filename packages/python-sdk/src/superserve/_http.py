@@ -14,6 +14,7 @@ import contextvars
 import json as json_module
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -644,6 +645,64 @@ def download_bytes(
     raise SandboxError("Request failed after retries")
 
 
+_SSE_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+class _SSELineSplitter:
+    """Splits decoded SSE text into lines at LF, CRLF and CR only.
+
+    httpx's ``iter_lines`` also breaks on U+0085, U+2028, U+2029 and the other
+    ``str.splitlines`` separators, which JSON may hold unescaped. Each chunk is
+    scanned once; an unfinished line is kept as a list of pieces so a long line
+    arriving in many chunks is joined only once.
+    """
+
+    def __init__(self) -> None:
+        self._pending: list[str] = []
+        self._after_cr = False
+
+    def feed(self, text: str) -> list[str]:
+        if not text:
+            return []
+        start = 0
+        if self._after_cr and text[0] == "\n":
+            start = 1  # second half of a CRLF split across chunks
+        self._after_cr = text[-1] == "\r"
+        lines: list[str] = []
+        for match in _SSE_LINE_END.finditer(text, start):
+            self._pending.append(text[start : match.start()])
+            lines.append("".join(self._pending))
+            self._pending = []
+            start = match.end()
+        if start < len(text):
+            self._pending.append(text[start:])
+        return lines
+
+    def flush(self) -> list[str]:
+        """The last line, if the stream ended without a line ending."""
+        if not self._pending:
+            return []
+        line = "".join(self._pending)
+        self._pending = []
+        return [line]
+
+
+def _iter_sse_lines(chunks: Iterable[str]) -> Iterator[str]:
+    splitter = _SSELineSplitter()
+    for chunk in chunks:
+        yield from splitter.feed(chunk)
+    yield from splitter.flush()
+
+
+async def _aiter_sse_lines(chunks: AsyncIterable[str]) -> AsyncIterator[str]:
+    splitter = _SSELineSplitter()
+    async for chunk in chunks:
+        for line in splitter.feed(chunk):
+            yield line
+    for line in splitter.flush():
+        yield line
+
+
 def stream_sse(
     url: str,
     *,
@@ -673,7 +732,7 @@ def stream_sse(
                 response.read()
                 raise map_api_error(response.status_code, _build_error_body(response))
 
-            for line in response.iter_lines():
+            for line in _iter_sse_lines(response.iter_text()):
                 # SSE spec: `data:` with optional leading space on the value.
                 if not line.startswith("data:"):
                     continue
@@ -981,7 +1040,7 @@ async def async_stream_sse(
                 await response.aread()
                 raise map_api_error(response.status_code, _build_error_body(response))
 
-            async for line in response.aiter_lines():
+            async for line in _aiter_sse_lines(response.aiter_text()):
                 # SSE spec: `data:` with optional leading space on the value.
                 if not line.startswith("data:"):
                     continue
