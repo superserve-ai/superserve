@@ -7,6 +7,7 @@ stale token, or 503 because the VM isn't running) is transparently resumed via
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
@@ -18,8 +19,36 @@ from ._http import api_request, async_api_request, async_stream_sse, stream_sse
 from ._routing_hint import routing_hint_headers
 from ._token_retry import async_with_token_retry, with_token_retry
 from .command_session import AsyncCommandSession, AsyncSpawnDeps, spawn_command
-from .errors import SandboxError
+from .errors import SandboxError, ValidationError
 from .types import CommandResult
+
+# Largest accepted ``timeout_seconds``, the same range the TypeScript SDK accepts.
+MAX_COMMAND_TIMEOUT_SECONDS = 2_147_478
+
+
+def _command_timeout_seconds(timeout_seconds: object) -> int | None:
+    """The server's ``timeout_s`` for ``timeout_seconds``.
+
+    ``None`` and ``0`` both return ``None``, so neither sends a command timeout
+    and both keep the default client deadline. Fractions round up to whole
+    seconds, so the client deadline keeps its full margin over the server's.
+    """
+    if timeout_seconds is None:
+        return None
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or (isinstance(timeout_seconds, float) and not math.isfinite(timeout_seconds))
+        or timeout_seconds < 0
+        or timeout_seconds > MAX_COMMAND_TIMEOUT_SECONDS
+    ):
+        raise ValidationError(
+            f"timeout_seconds must be between 0 and {MAX_COMMAND_TIMEOUT_SECONDS}, "
+            f"got {timeout_seconds!r}"
+        )
+    if timeout_seconds == 0:
+        return None
+    return math.ceil(timeout_seconds)
 
 
 @dataclass(frozen=True)
@@ -67,7 +96,7 @@ class Commands:
         cwd: str | None = None,
         user: str | None = None,
         env: dict[str, str] | None = None,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         on_stdout: Callable[[str], None] | None = None,
         on_stderr: Callable[[str], None] | None = None,
     ) -> CommandResult:
@@ -75,6 +104,7 @@ class Commands:
 
         Paused sandboxes are transparently resumed before execution.
         """
+        timeout_s = _command_timeout_seconds(timeout_seconds)
         body: dict[str, Any] = {"command": command}
         if cwd is not None:
             body["working_dir"] = cwd
@@ -82,14 +112,14 @@ class Commands:
             body["user"] = user
         if env is not None:
             body["env"] = env
-        if timeout_seconds is not None:
-            body["timeout_s"] = timeout_seconds
+        if timeout_s is not None:
+            body["timeout_s"] = timeout_s
 
         is_streaming = on_stdout is not None or on_stderr is not None
 
         if is_streaming:
-            return self._run_streaming(body, on_stdout, on_stderr, timeout_seconds)
-        return self._run_sync(body, timeout_seconds)
+            return self._run_streaming(body, on_stdout, on_stderr, timeout_s)
+        return self._run_sync(body, timeout_s)
 
     def spawn(self, command: str, **kwargs: Any) -> NoReturn:
         """Spawn a full-duplex command session — async only.
@@ -243,11 +273,12 @@ class AsyncCommands:
         cwd: str | None = None,
         user: str | None = None,
         env: dict[str, str] | None = None,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         on_stdout: Callable[[str], None] | None = None,
         on_stderr: Callable[[str], None] | None = None,
     ) -> CommandResult:
         """Async variant of Commands.run()."""
+        timeout_s = _command_timeout_seconds(timeout_seconds)
         body: dict[str, Any] = {"command": command}
         if cwd is not None:
             body["working_dir"] = cwd
@@ -255,16 +286,14 @@ class AsyncCommands:
             body["user"] = user
         if env is not None:
             body["env"] = env
-        if timeout_seconds is not None:
-            body["timeout_s"] = timeout_seconds
+        if timeout_s is not None:
+            body["timeout_s"] = timeout_s
 
         is_streaming = on_stdout is not None or on_stderr is not None
 
         if is_streaming:
-            return await self._run_streaming(
-                body, on_stdout, on_stderr, timeout_seconds
-            )
-        return await self._run_sync(body, timeout_seconds)
+            return await self._run_streaming(body, on_stdout, on_stderr, timeout_s)
+        return await self._run_sync(body, timeout_s)
 
     async def spawn(
         self,
