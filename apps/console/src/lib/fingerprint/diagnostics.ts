@@ -100,6 +100,10 @@ const sdkErrorCodes = [
   "event_not_found",
   "missing_module",
   "payload_too_large",
+  "service_unavailable",
+  // Fixed fallbacks for newer agent responses. Never copy arbitrary codes.
+  "unrecognized_code",
+  "missing_code",
 ] as const
 type SdkErrorCode = (typeof sdkErrorCodes)[number]
 const sdkErrorTypes = [
@@ -127,6 +131,7 @@ export interface FingerprintDiagnostic {
   http_status?: number
   sdk_error_code?: SdkErrorCode
   sdk_error_type?: SdkErrorType
+  sdk_error_hint?: "quota" | "rate_limit"
 }
 export interface BrowserFingerprintDiagnostics {
   schema_version: 1
@@ -173,6 +178,10 @@ export function sanitizeDiagnostic(
           ...(isSdkErrorCode(row.sdk_error_code)
             ? { sdk_error_code: row.sdk_error_code }
             : {}),
+          ...(row.sdk_error_hint === "quota" ||
+          row.sdk_error_hint === "rate_limit"
+            ? { sdk_error_hint: row.sdk_error_hint }
+            : {}),
           ...(isSdkErrorType(row.sdk_error_type)
             ? { sdk_error_type: row.sdk_error_type }
             : {}),
@@ -199,7 +208,10 @@ function isSdkErrorType(value: unknown): value is SdkErrorType {
   )
 }
 
-function errorField(error: unknown, field: "code" | "name"): unknown {
+function errorField(
+  error: unknown,
+  field: "code" | "name" | "message",
+): unknown {
   try {
     return error && typeof error === "object"
       ? (error as Record<string, unknown>)[field]
@@ -209,9 +221,25 @@ function errorField(error: unknown, field: "code" | "name"): unknown {
   }
 }
 
+// The hosted agent can return codes newer than the installed SDK. Keep
+// explicit limit wording separate from verified codes and never log text.
+function limitHint(error: unknown, code: unknown) {
+  const message = errorField(error, "message")
+  for (const value of [code, message]) {
+    if (typeof value !== "string") continue
+    const text = value.slice(0, 512).replace(/[_-]/g, " ")
+    if (/\bquota\b|\bmonthly (?:request |usage )?limit\b/i.test(text))
+      return "quota" as const
+    if (/\brate limit(?:ed|ing)?\b/i.test(text)) return "rate_limit" as const
+  }
+}
+
 export function sdkDiagnosticDetails(
   error: unknown,
-): Pick<FingerprintDiagnostic, "sdk_error_code" | "sdk_error_type"> {
+): Pick<
+  FingerprintDiagnostic,
+  "sdk_error_code" | "sdk_error_type" | "sdk_error_hint"
+> {
   const code = errorField(error, "code")
   const name = errorField(error, "name")
   let type: SdkErrorType = isSdkErrorType(name) ? name : "unknown"
@@ -220,6 +248,18 @@ export function sdkDiagnosticDetails(
       type = "DOMException"
   } catch {
     /* An unreadable exception must not affect capture state. */
+  }
+  if (type === "FingerprintError") {
+    const hint = limitHint(error, code)
+    return {
+      sdk_error_type: type,
+      sdk_error_code: isSdkErrorCode(code)
+        ? code
+        : code == null || code === ""
+          ? "missing_code"
+          : "unrecognized_code",
+      ...(hint ? { sdk_error_hint: hint } : {}),
+    }
   }
   return {
     ...(isSdkErrorCode(code) ? { sdk_error_code: code } : {}),

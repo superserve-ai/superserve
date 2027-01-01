@@ -83,7 +83,7 @@ class RepositoryProtectedPathsTest(unittest.TestCase):
         "apps/console/src/lib/cells.ts",
         "apps/console/src/lib/api/legacy-plan-entry.ts",
         "apps/console/src/lib/cloudflare/turnstile-client.ts",
-        "apps/console/src/lib/fingerprint/account-device-action.ts",
+        "apps/console/src/lib/fingerprint/observe.ts",
         "apps/console/src/lib/recaptcha/verify.ts",
     ]
 
